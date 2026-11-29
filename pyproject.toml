@@ -66,7 +66,7 @@ requires-poetry = ">=2.0"
 [tool.poetry.group.types.dependencies]
 types-dataclasses = "^0.6.6"
 types-jsonschema = "^4.26.0"
-types-tqdm = "^4.70.0.20261106"
+types-tqdm = "^4.70.0.20261122"
 
 [tool.poetry.group.test.dependencies]
 pytest = ">=9.2.0,<10.0.0"
@@ -78,15 +78,15 @@ pytest-xdist = {extras = ["psutil"], version = "^3.8.0"}
 [tool.poetry.group.devenv.dependencies]
 codespell = "^2.4.1" 
 ipykernel = "^7.4.0" 
-ipython = ">=9.18.1" # SPEC0
+ipython = ">=9.19.1" # SPEC0
 isort = ">=9.0.2,<10.0" 
 jupyterlab = "^4.6.6" 
 jupyterlab-myst = "^2.7.0" 
-jupytext = "^1.19.6" 
+jupytext = "^1.19.7" 
 matplotlib = ">=3.11.2" # SPEC0
 mypy = "^2.4.1" 
 pre-commit = ">=4.7.0,<5" 
-ruff = ">=0.17.5,<0.18.0" 
+ruff = ">=0.17.6,<0.18.0" 
 snakeviz = ">=2.2.2,<3.0.0" 
 
 [tool.poetry.group.docs.dependencies]
