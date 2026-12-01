@@ -17,6 +17,7 @@ from virtual_ecosystem.core.grid import Grid
 from virtual_ecosystem.core.logger import LOGGER
 from virtual_ecosystem.core.model_config import CoreConstants
 from virtual_ecosystem.models.animal.animal_traits import (
+    FORAGING_CHANNELS,
     DietType,
     ReproductiveType,
     VerticalOccupancy,
@@ -132,23 +133,32 @@ class AnimalCohort:
         """The normalized stoichiometric proportions that constrains growth."""
         if not abs(sum(self.cnp_proportions.values()) - 1.0) < 1e-6:
             raise ValueError("CNP proportions must sum to 1.")
+        self.wet_per_cnp: float = self.functional_group.body_composition.wet_per_cnp
+        """Wet body mass per unit CNP mass [kg/kg]."""
+
+        # The mass argument is wet body mass. Only its CNP share is stored; other dry
+        # mass and water are derived from it through the body composition.
+        cnp_mass = mass / self.wet_per_cnp
 
         self.mass_cnp = CNP(
-            C=mass * self.cnp_proportions["C"],
-            N=mass * self.cnp_proportions["N"],
-            P=mass * self.cnp_proportions["P"],
+            C=cnp_mass * self.cnp_proportions["C"],
+            N=cnp_mass * self.cnp_proportions["N"],
+            P=cnp_mass * self.cnp_proportions["P"],
         )
-        """The mass of C, N, and P in the cohort, from total mass and proportions."""
+        """The per-individual mass of C, N, and P in the cohort [kg], from wet body
+        mass, body composition and stoichiometric proportions."""
 
         self.reproductive_mass_cnp = CNP(0.0, 0.0, 0.0)
         """The reproductive mass of each stoichiometric element found in the animal
           cohort, {"C": value, "N": value, "P": value}."""
         self.largest_mass_achieved: float = mass
         """The largest body-mass ever achieved by this cohort [kg]."""
-        self.diet_category_count: int = (
-            self.functional_group.diet.count_dietary_categories()
+        self.foraging_channel_count: int = (
+            self.functional_group.diet.count_foraging_channels()
         )
-        """The number of different diet categories consumed by the cohort."""
+        """The number of foraging channels the cohort's diet engages, i.e. the number
+        of ``delta_mass_*`` calls :meth:`forage_cohort` can make. Foraging time is
+        divided equally between them."""
         self.trophic_record: dict[tuple[str, str], dict[str, float]] = {}
         """A record of the mass transfer from resource to consumer during the
         timestep. tuple["kind", "id"] where kind is a str resource category and
@@ -157,13 +167,33 @@ class AnimalCohort:
 
     @property
     def mass_current(self) -> float:
-        """Dynamically calculate the current total body mass from CNP object."""
-        return self.mass_cnp.total
+        """Wet body mass per individual [kg]."""
+        return self.mass_cnp.total * self.wet_per_cnp
 
     @property
     def reproductive_mass(self) -> float:
-        """Dynamically calculate the current reproductive mass from CNP object."""
-        return self.reproductive_mass_cnp.total
+        """Wet-equivalent reproductive mass per individual [kg]."""
+        return self.reproductive_mass_cnp.total * self.wet_per_cnp
+
+    @property
+    def dry_mass(self) -> float:
+        """Dry body mass per individual, CNP plus other dry mass [kg]."""
+        return (
+            self.mass_cnp.total
+            / self.functional_group.body_composition.cnp_fraction_of_dry
+        )
+
+    @property
+    def other_dry_mass(self) -> float:
+        """Non-CNP dry body mass per individual, mostly O and H [kg]."""
+        return self.dry_mass - self.mass_cnp.total
+
+    @property
+    def water_mass(self) -> float:
+        """Water mass per individual [kg]."""
+        w = self.functional_group.body_composition.water_fraction
+        # water / wet = w and wet = dry + water, so water = dry * w / (1 - w).
+        return self.dry_mass * w / (1.0 - w)
 
     def update_largest_mass(self) -> None:
         """Update the record of the largest body-mass achieved by this cohort.
@@ -317,6 +347,8 @@ class AnimalCohort:
         stored as reproductive mass instead. Non-reproductive groups keep all growth
         in the body, so that larvae can reach their metamorphosis mass.
 
+        West mass grows by growth x wet_per_cnp.
+
         Args:
             resource_intake: The cohort-total mass of C, N, and P available for
                 growth [kg].
@@ -369,7 +401,9 @@ class AnimalCohort:
                 * self.functional_group.adult_mass
             )
             headroom = max(0.0, ceiling - self.mass_current)
-            to_body = min(1.0, headroom / growth_total)
+            # Headroom is wet mass; growth_total is CNP mass. Converting growth to wet
+            #  gives the fraction of this step's growth that fits under the ceiling.
+            to_body = min(1.0, headroom / (growth_total * self.wet_per_cnp))
 
         self.mass_cnp.update(**{e: g * to_body for e, g in growth.items()})
         self.reproductive_mass_cnp.update(
@@ -444,30 +478,39 @@ class AnimalCohort:
         return respired, excreta
 
     def metabolize(self, temperature: float, dt: timedelta64) -> dict[str, float]:
-        """The function to reduce body carbon mass through metabolism.
+        """Remove body mass lost to metabolism over a timestep.
 
-        This method reduces the carbon component of the cohort's body mass through
-        metabolic activity. Metabolism is a function of environmental temperature
-        for ectotherms, while endotherms are unaffected by temperature changes.
+        Following Madingley, the metabolic loss is body mass, not carbon alone. Tissue
+        is broken down in the cohort's fixed C:N:P body proportions, so the body keeps
+        its stoichiometry and the nitrogen and phosphorus of the catabolised tissue
+        leave the body alongside the carbon. The loss is capped at the whole body mass.
 
-        TODO: Update with stoichiometry for nitrogen and phosphorus.
+        Metabolic rate depends on temperature for ectotherms and is scaled by the
+        activity window ``sigma_f_t`` for both metabolic types.
+
+        It returns a mass in CNP *not* wet mass.
 
         Args:
-            temperature: Current air temperature (K).
-            dt: Number of days over which the metabolic costs should be calculated.
+            temperature: Mean territory temperature [°C]. Conversion to Kelvin is
+                handled inside ``sf.metabolic_rate``.
+            dt: Length of the timestep over which metabolic costs accrue.
 
         Returns:
-            The total carbon mass metabolized by the cohort.
+            The cohort-total mass of C, N and P removed from the body [kg CNP].
+
+        Raises:
+            ValueError: If ``dt`` is negative or any element of body mass is negative.
         """
 
         if dt < timedelta64(0, "D"):
             raise ValueError("dt cannot be negative.")
 
-        if self.mass_cnp.C < 0:
-            raise ValueError("Carbon mass (C) cannot be negative.")
+        if any(self.mass_cnp[e] < 0.0 for e in ("C", "N", "P")):
+            raise ValueError(f"Body mass elements cannot be negative: {self.mass_cnp}.")
 
-        # Calculate potential carbon metabolized (kg/day * number of days)
-        potential_carbon_metabolized = sf.metabolic_rate(
+        # Potential per-individual body mass metabolised over the step
+        # (kg/day * days).
+        potential_mass_metabolized = sf.metabolic_rate(
             mass=self.mass_current,
             temperature=temperature,
             terms=self.functional_group.metabolic_rate_terms,
@@ -477,30 +520,41 @@ class AnimalCohort:
             boltzmann_constant=self.constants.BOLTZMANN_CONSTANT,
         ) * float(dt / timedelta64(1, "D"))
 
-        # Ensure metabolized carbon does not exceed available carbon
-        actual_carbon_metabolized = min(self.mass_cnp.C, potential_carbon_metabolized)
+        # The cap is on whole body mass, not on any one element.
+        loss = min(self.mass_current, potential_mass_metabolized)  # wet [kg]
 
-        # Subtract metabolized carbon directly from mass_cnp
-        self.mass_cnp.update(C=-actual_carbon_metabolized)
+        # Only the CNP share of the lost wet mass leaves through respiration and
+        # excreta; the water and other dry mass in that tissue disappear.
+        cnp_loss = loss / self.wet_per_cnp
 
-        # Return the total metabolized carbon mass for the entire cohort
-        return {
-            "C": actual_carbon_metabolized * self.individuals,
-            "N": 0.0,
-            "P": 0.0,
+        lost = {
+            e: min(cnp_loss * p, self.mass_cnp[e])
+            for e, p in self.cnp_proportions.items()
         }
+
+        self.mass_cnp.update(**{e: -m for e, m in lost.items()})
+
+        # Return what was actually removed, so downstream sinks conserve mass exactly.
+        return {e: m * self.individuals for e, m in lost.items()}
 
     def excrete(
         self, excreta_mass: dict[str, float], excrement_pools: list[ExcrementPool]
     ) -> None:
         """Transfers metabolic wastes to the excrement pools.
 
+        Metabolic excreta are treated like faeces: they are split evenly across the
+        supplied pools, and within each pool between the scavengeable and decomposed
+        fractions by ``decay_fraction_excrement``. This is a deliberate simplification.
+        Urinary nitrogen and phosphorus are not food for coprophages, and should
+        eventually bypass the scavengeable pool and be routed by excretion type.
+
         Args:
-            excreta_mass: Mass of C, N, and P to be excreted as a dictionary.
-            excrement_pools: List of excrement pools for distributing waste.
+            excreta_mass: Cohort-total mass of C, N and P to be excreted [kg].
+            excrement_pools: Excrement pools in the cohort's territory.
 
         Raises:
-            ValueError: For invalid keys or negative values in excreta_mass.
+            ValueError: If ``excreta_mass`` is missing keys or has negative values, or
+                if no excrement pools are provided.
         """
         required_keys = {"C", "N", "P"}
         if not required_keys.issubset(excreta_mass.keys()):
@@ -539,31 +593,29 @@ class AnimalCohort:
                 P=decomposed_mass["P"],
             )
 
-    def respire(self, excreta_mass: dict[str, float]) -> float:
-        """Transfers carbonaceous metabolic wastes to the atmosphere.
+    def respire(self, metabolic_waste: dict[str, float]) -> float:
+        """Return the carbon respired to the atmosphere from metabolic waste.
 
-        This method processes the metabolic waste for carbon and returns the total
-        mass respired to the atmosphere as a float. Currently, only carbon is affected.
+        A fraction ``carbon_respiration_proportion`` of the metabolised carbon is
+        respired. Nitrogen and phosphorus are not respired: they are excreted in full
+        by :meth:`partition_metabolic_waste`.
 
         Args:
-            excreta_mass: A dictionary representing the mass of each nutrient excreted
-                by the cohort: {"C": value, "N": value,
-                "P": value}.
+            metabolic_waste: Cohort-total mass of C, N and P lost through metabolism
+                [kg]. Only carbon is used.
 
         Returns:
-            A float representing the total carbon mass respired to the atmosphere.
+            The cohort-total carbon respired [kg].
+
+        Raises:
+            ValueError: If carbon is missing from, or negative in, ``metabolic_waste``.
         """
+        if "C" not in metabolic_waste:
+            raise ValueError("metabolic_waste must contain the key 'C' for carbon.")
+        if metabolic_waste["C"] < 0:
+            raise ValueError("Carbon mass in metabolic_waste cannot be negative.")
 
-        # Validate the input dictionary
-        if "C" not in excreta_mass:
-            raise ValueError("excreta_mass must contain the key 'C' for carbon.")
-        if excreta_mass["C"] < 0:
-            raise ValueError("Carbon mass in excreta_mass cannot be negative.")
-
-        # Calculate the carbonaceous waste for respiration
-        respired_mass = excreta_mass["C"] * self.constants.carbon_respiration_proportion
-
-        return respired_mass
+        return metabolic_waste["C"] * self.constants.carbon_respiration_proportion
 
     def defecate(
         self, excrement_pools: list[ExcrementPool], waste_mass: dict[str, float]
@@ -1603,41 +1655,47 @@ class AnimalCohort:
             LOGGER.warning("No mass left in cohort to forage.")
             return
 
-        # TODO - TEMPORARY SOLUTION THAT TARAN SHOULD IMPROVE UPON
-        # Split array resources between herbivory and detritivory
-        herbivore_diets = [
-            DietType.ALGAE,
-            DietType.FLOWERS,
-            DietType.FOLIAGE,
-            DietType.FRUIT,
-            DietType.SEEDS,
-            DietType.NECTAR,
-            DietType.WOOD,
-        ]
+        if self.foraging_channel_count == 0:
+            # A diet engaging no foraging channel (e.g. NONFEEDING) has no time budget
+            # to divide and nothing to eat; without this the division below would raise.
+            return
+
+        # Split the array resources between the three foraging channels that draw on
+        # them, using the same masks that set the foraging time budget below. Every
+        # array resource carries a single diet flag (see ARRAY_RESOURCES in
+        # array_resources.py) and the masks are disjoint, so each resource lands in
+        # exactly one list.
         plant_list = [
             resource
             for resource in array_resource_list
-            if resource.resource.diet_type in herbivore_diets
+            if resource.resource.diet_type & FORAGING_CHANNELS["herbivory"]
         ]
         litter_pools = [
             resource
             for resource in array_resource_list
-            if resource.resource.diet_type == DietType.DETRITUS
+            if resource.resource.diet_type & FORAGING_CHANNELS["detritivory"]
         ]
         fungal_fruit_list = [
             resource
             for resource in array_resource_list
-            if resource.resource.diet_type == DietType.MUSHROOMS
+            if resource.resource.diet_type & FORAGING_CHANNELS["fruiting_fungivory"]
         ]
 
-        # Foraging time available to each diet category [days]. dt is converted to float
-        # days before any arithmetic: timedelta64 stores an integer count of its unit,
+        # Foraging time available to each foraging channel [days]. The budget is the
+        # fraction tau_f of the timestep spent foraging, scaled by the activity window
+        # sigma_f_t, and is split equally between the channels the diet engages (one
+        # per delta_mass_* call below), not between diet tags: foliage, fruit and seeds
+        # are all foraged by the single herbivory call. dt is converted to float days
+        # before any arithmetic: timedelta64 stores an integer count of its unit,
         # multiplying or dividing it by a float truncates toward zero at every
         # operation, not just once at the end (e.g. 30 d * 0.5 * 0.37 / 3 gives 1 d,
-        #  not 1.85 d).
+        # not 1.85 d).
         dt_days = float(dt / timedelta64(1, "D"))
-        time_available_per_diet = (
-            dt_days * self.constants.tau_f * self.sigma_f_t / self.diet_category_count
+        time_available_per_channel = (
+            dt_days
+            * self.constants.tau_f
+            * self.sigma_f_t
+            / self.foraging_channel_count
         )
 
         total_gain = {"C": 0.0, "N": 0.0, "P": 0.0}
@@ -1647,7 +1705,7 @@ class AnimalCohort:
         if plant_list:
             gain, unassimilated = self.delta_mass_herbivory(
                 plant_list=plant_list,
-                adjusted_dt=time_available_per_diet,
+                adjusted_dt=time_available_per_channel,
                 herbivory_waste_pools=herbivory_waste_pools,
             )
             for k in total_gain:
@@ -1659,7 +1717,7 @@ class AnimalCohort:
             gain, unassimilated = self.delta_mass_predation(
                 animal_list=animal_list,
                 carcass_pools=carcass_pool_map,
-                adjusted_dt=time_available_per_diet,
+                adjusted_dt=time_available_per_channel,
             )
             for k in total_gain:
                 total_gain[k] += gain[k]
@@ -1669,7 +1727,7 @@ class AnimalCohort:
         if fungal_fruit_list:
             gain, unassimilated = self.delta_mass_fruiting_fungivory(
                 fungal_fruit_list=fungal_fruit_list,
-                adjusted_dt=time_available_per_diet,
+                adjusted_dt=time_available_per_channel,
                 herbivory_waste_pools=herbivory_waste_pools,
             )
             for k in total_gain:
@@ -1680,7 +1738,7 @@ class AnimalCohort:
         if soil_fungi_list:
             gain, unassimilated = self.delta_mass_soil_fungivory(
                 soil_fungi_list=soil_fungi_list,
-                adjusted_dt=time_available_per_diet,
+                adjusted_dt=time_available_per_channel,
             )
             for k in total_gain:
                 total_gain[k] += gain[k]
@@ -1690,7 +1748,7 @@ class AnimalCohort:
         if pom_list:
             gain, unassimilated = self.delta_mass_pomivory(
                 pom_list=pom_list,
-                adjusted_dt=time_available_per_diet,
+                adjusted_dt=time_available_per_channel,
             )
             for k in total_gain:
                 total_gain[k] += gain[k]
@@ -1700,7 +1758,7 @@ class AnimalCohort:
         if bacteria_list:
             gain, unassimilated = self.delta_mass_bacteriophagy(
                 bacteria_list=bacteria_list,
-                adjusted_dt=time_available_per_diet,
+                adjusted_dt=time_available_per_channel,
             )
             for k in total_gain:
                 total_gain[k] += gain[k]
@@ -1710,7 +1768,7 @@ class AnimalCohort:
         if litter_pools:
             gain, unassimilated = self.delta_mass_detritivory(
                 litter_pools=litter_pools,
-                adjusted_dt=time_available_per_diet,
+                adjusted_dt=time_available_per_channel,
             )
             for k in total_gain:
                 total_gain[k] += gain[k]
@@ -1720,7 +1778,7 @@ class AnimalCohort:
         if scavenge_carcass_pools:
             gain, unassimilated = self.delta_mass_carcass_scavenging(
                 carcass_pools=scavenge_carcass_pools,
-                adjusted_dt=time_available_per_diet,
+                adjusted_dt=time_available_per_channel,
             )
             for k in total_gain:
                 total_gain[k] += gain[k]
@@ -1730,7 +1788,7 @@ class AnimalCohort:
         if scavenge_excrement_pools:
             gain, unassimilated = self.delta_mass_excrement_scavenging(
                 excrement_pools=scavenge_excrement_pools,
-                adjusted_dt=time_available_per_diet,
+                adjusted_dt=time_available_per_channel,
             )
             for k in total_gain:
                 total_gain[k] += gain[k]
