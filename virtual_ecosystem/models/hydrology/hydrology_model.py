@@ -928,11 +928,9 @@ class HydrologyModel(
                 density_air=self.data["density_air"][
                     self.surface_layer_index
                 ].to_numpy(),
-                latent_heat_vapourisation=self.data["latent_heat_vapourisation"][
-                    self.surface_layer_index
-                ].to_numpy(),
-                gas_constant_water_vapour=self.core_constants.gas_constant_water_vapour
-                / 1000.0,
+                molecular_weight_ratio_water_to_dry_air=(
+                    self.core_constants.molecular_weight_ratio_water_to_dry_air
+                ),
                 drag_coefficient_evaporation=(
                     self.model_constants.drag_coefficient_evaporation
                 ),
