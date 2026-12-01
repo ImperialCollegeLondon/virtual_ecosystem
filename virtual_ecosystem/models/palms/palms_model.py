@@ -283,8 +283,9 @@ class PalmsModel(
         """A dictionary keyed by cell id giving the GPP values over the course of a 
         model update for each stem within the cohorts in the community (µg C)."""
         self.per_stem_transpiration: dict[int, NDArray[np.floating]]
-        """A dictionary keyed by cell id giving an array of per stem transpiration
-        values in for each cohort in the cell community (mm H2O)"""
+        """Per-cohort water volume per representative stem over the update interval
+        [L H2O stem-1]. These are summed across stems and divided by cell area before
+        being passed to hydrology as a water depth."""
         self.pmodel: PModel
         """A P Model instance providing estimates of light use efficiency through the
         canopy and across cells."""
@@ -354,10 +355,10 @@ class PalmsModel(
         #       Potentially create a Flora.adjust_rate_timing() method, but we'd need to
         #       be sure that the approach is sane first.
 
-        # Respiration rates are expressed as proportions of masses per year so need to
-        # be reduced proportionately to the number of updates per year
+        # Mass-specific respiration rates are annual and are rescaled to this update
+        # interval. resp_f is a dimensionless fraction of GPP and is not rescaled.
         updates_per_year = self.model_timing.updates_per_year
-        for resp_rate in ["resp_f", "resp_r", "resp_s", "resp_rt"]:
+        for resp_rate in ["resp_r", "resp_s", "resp_rt"]:
             setattr(
                 self.flora,
                 resp_rate,
@@ -675,8 +676,6 @@ class PalmsModel(
 
         # Initialize variables that are stored per cell and per element
         cnp_vars = [
-            "stem_turnover_cnp",
-            "root_turnover_cnp",
             "subcanopy_vegetation_litter_cnp",
             "subcanopy_vegetation_cnp",
             "subcanopy_seedbank_litter_cnp",
@@ -690,6 +689,8 @@ class PalmsModel(
             "canopy_foliage_cnp",
             "canopy_seed_cnp",
             "canopy_fruit_cnp",
+            "stem_turnover_cnp",
+            "root_turnover_cnp",
             "foliage_turnover_cnp",
             "seed_turnover_cnp",
             "fruit_turnover_cnp",
@@ -1178,38 +1179,64 @@ class PalmsModel(
             # Calculate and store whole stem GPP in kg C
             self.per_stem_gpp[cell_id] = per_layer_gpp.sum(axis=0) * 1e-9
 
-            # The per layer transpiration associated with that GPP then needs GPP in
-            # moles of Carbon  (GPP in µg C / (Molar mass carbon * 1e6))):
-            #   GPP in mols   (n_layer, n_cohorts)  [mol C]
-            #   * IWUE        (n_layer, 1)          [µmol mol -1]
-            # Units:
-            #    mol C  * µmol H2O mol C -1 = µmol H2O
-            per_layer_transpiration_micromolar = (
-                per_layer_gpp / (self.pyrealm_core_consts.k_c_molmass * 1e6)
-            ) * self.pmodel.iwue[:, [cell_id]]
+            # Calculate the associated transpiration (E) per layer using the P-model's
+            # definition of intrinsic water use efficiency (iWUE) and Fick's law:
+            #   iWUE = A / g_sw
+            #   E = g_sw * (VPD / P)
+            # where A is assimilated Carbon. Combining gives:
+            #   E = (A / iWUE) * (VPD / P)
+            # where VPD/P is the dimensionless vapour-pressure gradient.
+            # Pyrealm provides VPD and atmospheric pressure in [Pa]:
+            vp_gradient = (
+                self.pmodel.env.vpd[:, [cell_id]] / self.pmodel.env.patm[:, [cell_id]]
+            )
 
-            # Convert to mm
-            per_layer_transpiration_mm = convert_water_moles_to_mm(
+            # Using GPP as A:
+            #   per_layer_gpp [µg C stem-1 layer-1]
+            #       / C molar mass [g C mol-1]
+            #       -> µmol C stem-1 layer-1
+            #   / iWUE [µmol CO2 mol-1 H2O]
+            #       -> mol H2O equivalent
+            #   * 1e6
+            #       -> µmol H2O
+            #   * (VPD / P) [-]
+            #       -> transpiration [µmol H2O stem-1 layer-1]
+            per_layer_transpiration_micromolar = (
+                (
+                    per_layer_gpp
+                    / (
+                        self.pyrealm_core_consts.k_c_molmass
+                        * self.pmodel.iwue[:, [cell_id]]
+                    )
+                )
+                * 1e6
+                * vp_gradient
+            )
+
+            # Convert transpiration per layer per stem from µmol H2O to volume of water.
+            # This Pyrealm function converts moles to depth in mm over a single m2,
+            # equivalent to volume in litres:
+            per_layer_transpiration_litres = convert_water_moles_to_mm(
                 water_moles=per_layer_transpiration_micromolar * 1e-6,
                 tc=self.pmodel.env.tc[:, [cell_id]],
                 patm=self.pmodel.env.patm[:, [cell_id]],
                 core_const=self.pyrealm_core_consts,
             )
 
-            # Calculate and store total stem transpiration in mm per stem
+            # Calculate and store total water volume per representative stem.
             self.per_stem_transpiration[cell_id] = np.nansum(
-                per_layer_transpiration_mm, axis=0
+                per_layer_transpiration_litres, axis=0
             )
 
-            # Calculate the total transpiration per layer in m2 in mm, replacing
-            # unfilled canopy cells with np.nan. Note that this does not replace
-            # non-estimable GPP with np.nan: those stay as zero.
+            # Aggregate cohort volumes into per-cell depths, replacing unfilled canopy
+            # cells with np.nan. Non-estimable GPP values remain zero.
             self.data["transpiration"][:, cell_id] = np.where(
                 self.filled_canopy_mask[:, cell_id],
                 (
                     community.cohorts["n_individuals"].to_numpy()
-                    * per_layer_transpiration_mm
-                ).sum(axis=1),
+                    * per_layer_transpiration_litres
+                ).sum(axis=1)
+                / self.grid.cell_area,
                 np.nan,
             )
 
@@ -1226,7 +1253,7 @@ class PalmsModel(
             total_canopy_demand[cell_id] = (
                 self.per_stem_transpiration[cell_id]
                 * cmty.cohorts["n_individuals"].to_numpy()
-            ).sum()
+            ).sum() / self.grid.cell_area
 
         # Calculate per cell limitation factor as available water over total daily
         # demand, capping at 1. Note that that this uses an explicit integer number of
@@ -1241,28 +1268,37 @@ class PalmsModel(
     def apply_water_limitation(self) -> None:
         """Apply water limitation to canopy and subcanopy growth.
 
-        This method compares the total water demand in cells to the plant accessible
-        soil moisture. If the total water demand exceeds the available water, it
-        calculates a soil moisture limitation factor as the simple ratio of
-        available water over total demand. This factor is then applied to per stem
-        GPP and transpiration estimates and to subcanopy GPP and transpiration.
+        This temporary approximation scales GPP and transpiration linearly with root
+        soil moisture between 20% and 80% of the residual-to-saturation interval.
+        The same cell-level factor is applied to canopy and subcanopy vegetation.
         """
 
         # NOTE: The current bucket hydrology model expects all uptake to be from the
         # first subsoil layer (below surface soil) but this could change in future
         # to include deeper layers (see #1771)
 
-        water_limitation_factor = np.minimum(
-            1,
-            (
-                self.data["soil_moisture"]
-                .sel(
-                    layers=np.argmax(self.layer_structure.index_subsoil)
-                )  # 1st subsoil layer
-                .to_numpy()
-                - self.soil_water_residual
-            )
-            / self.total_daily_water_demand,
+        root_soil_moisture = (
+            self.data["soil_moisture"]
+            .sel(layers=np.argmax(self.layer_structure.index_subsoil))
+            .to_numpy()
+        )
+        saturated_storage = (
+            self.layer_structure.soil_layer_thickness[1]
+            * 1000
+            * self.hydrology_constants.soil_moisture_saturation
+        ).item()
+
+        # Temporary hack: throttle uptake gradually over a broad soil-moisture range
+        # to reduce the risk of palms drying soil to residual and locking conductivity.
+        # This is not a calibrated physiological response or a guaranteed water budget:
+        # the shared soil moisture is the previous hydrology interval's mean.
+        # TODO: Reconcile monthly plant demand/GPP with hydrology's daily realized
+        # uptake for a permanent fix to the plant-hydrology timing mismatch.
+        relative_water = (root_soil_moisture - self.soil_water_residual) / (
+            saturated_storage - self.soil_water_residual
+        )
+        water_limitation_factor = np.clip(
+            (relative_water - 0.20) / (0.80 - 0.20), 0.0, 1.0
         )
 
         # Apply limitation
@@ -1394,19 +1430,12 @@ class PalmsModel(
             # HANDLE ALLOCATION TO TURNOVER:
             tissue_turnovers = biomasses.apply_turnover(allocation=stem_allocation)
 
-            # Store turnover quantities for tissues aggregated across cohorts in the
-            # data object:
-            # * scale per stem quantities up to the number of individuals,
-            # * sum across cohorts
-            for aggregated_tissue in ("stem", "foliage", "root"):
-                self.data[f"{aggregated_tissue}_turnover_cnp"][cell_id] += (
-                    tissue_turnovers[aggregated_tissue]
-                    * cohorts["n_individuals"].to_numpy()[:, None]
-                ).sum(axis=0)
+            # Turnover values are stored as quantities per grid cell per pft.
+            # Some turnover arrays _require_ partitioning by PFT (for example to support
+            # herbivory of turnover pools) all turnover arrays are exported to the data
+            # object with PFT structure, partly for a more consistent interface and
+            # partly to support more detailed validation and analyses.
 
-            # Expose biomasses that are affected by herbivory and which are currently
-            # structured by PFT: foliage, seed and fruit
-            #
             # Get boolean indices for each pft giving the columns of the cohort biomass
             # data that belong to the PFT.
             #
@@ -1421,27 +1450,30 @@ class PalmsModel(
                 cohorts["pft_name"] == pft for pft in self.flora.pft_name
             ]
 
-            for by_pft_tissue in ("fruit", "seed", "foliage"):
+            # Populate tissue biomasses from turnover
+            for tissue in ("stem", "root", "foliage", "fruit", "seed"):
                 # Calculate the total turnover and standing biomass in each cohort
                 total_turnover_biomass = (
-                    tissue_turnovers[by_pft_tissue]
-                    * cohorts["n_individuals"].to_numpy()[:, None]
-                )
-                total_standing_biomass = (
-                    self.biomasses[cell_id].get_tissue(by_pft_tissue).elemental_masses
+                    tissue_turnovers[tissue]
                     * cohorts["n_individuals"].to_numpy()[:, None]
                 )
 
                 for pft_idx, row_idx in enumerate(cohort_pft_bool_idx):
                     # Extract the cohorts for this PFT and sum across them and insert
                     # into xxx_turnover_cnp arrays
-                    self.data[f"{by_pft_tissue}_turnover_cnp"][cell_id][pft_idx] = (
+                    self.data[f"{tissue}_turnover_cnp"][cell_id][pft_idx] = (
                         total_turnover_biomass[row_idx, :].sum(axis=0)
                     )
 
-                    # Same but for the standing canopy biomass inserted into
-                    # canopy_xxx_cnp arrays
-                    self.data[f"canopy_{by_pft_tissue}_cnp"][cell_id][pft_idx] = (
+            # Populate tissue biomasses in canopy
+            for canopy_tissue in ("foliage", "fruit", "seed"):
+                total_standing_biomass = (
+                    self.biomasses[cell_id].get_tissue(canopy_tissue).elemental_masses
+                    * cohorts["n_individuals"].to_numpy()[:, None]
+                )
+
+                for pft_idx, row_idx in enumerate(cohort_pft_bool_idx):
+                    self.data[f"canopy_{canopy_tissue}_cnp"][cell_id][pft_idx] = (
                         total_standing_biomass[row_idx, :].sum(axis=0)
                     )
 
@@ -1554,26 +1586,15 @@ class PalmsModel(
                 # Get the biomasses of the tissues in the dead stems
                 biomasses_of_dead_stems = self.biomasses[cell_id]
 
-                # Iterate over the tissues moving biomass into the turnover CNP arrays:
-                # 1. For stem and root biomass multiply stem biomasses by the
-                #    number of dead individuals and then sum across cohorts to give
-                #    total aggregated elemental contributions:
-                for aggregated_tissue in ("stem", "root"):
-                    self.data[f"{aggregated_tissue}_turnover_cnp"][cell_id] += (
-                        biomasses_of_dead_stems.get_tissue(
-                            aggregated_tissue
-                        ).elemental_masses
-                        * mortality[:, None]
-                    ).sum(axis=0)
-
-                # 2. Fruit and seed biomasses are stored by PFT so need pooling by PFT.
+                # Iterate over the tissues moving biomass into the turnover CNP arrays
+                # structured by PFT:
                 #    TODO - Some structural overlap here with allocate turnover in GPP.
                 #           Can we share code here? Need a collapse_by_pft method?
                 cohort_pft_bool_idx = [
                     cohorts["pft_name"] == pft for pft in self.flora.pft_name
                 ]
 
-                for by_pft_tissue in ("fruit", "foliage", "seed"):
+                for by_pft_tissue in ("fruit", "foliage", "seed", "stem", "root"):
                     # Calculate the total turnover and standing biomass in each cohort
                     total_turnover_biomass = (
                         biomasses_of_dead_stems.get_tissue(
@@ -1669,43 +1690,48 @@ class PalmsModel(
         )
 
         for cell_id in self.communities.keys():
+            individual_counts = (
+                self.communities[cell_id].cohorts["n_individuals"].to_numpy()
+            )
+
             # Calculate N/P uptake (g N/P per stem) due to transpiration. Multiply:
-            # - Per stem transpiration (µmol H2O per stem)
-            # - Conversion factor from µmol H2O to m^3 (1.08015*10^-11)
-            # - Concentration of N/P uptake (kg m^-3)
-            # - Kg to g (1000)
+            # - Per stem transpiration (litres H2O per stem)
+            # - Conversion factor from litres H2O to m3 (1.0e-3)
+            # - Concentration of N/P uptake (kg m-3)
+            # - Kg to g (1000) -> cancels prior conversion factor numerically
             # TODO: scale by atmospheric pressure and temperature (#927)
             ammonium_uptake = (
                 self.data["dissolved_ammonium"][cell_id].item()
                 * self.per_stem_transpiration[cell_id]
-                * 1.8015e-11
-                * 1000
             )
             nitrate_uptake = (
                 self.data["dissolved_nitrate"][cell_id].item()
                 * self.per_stem_transpiration[cell_id]
-                * 1.8015e-11
-                * 1000
             )
             phosphorous_uptake = (
                 self.data["dissolved_phosphorus"][cell_id].item()
                 * self.per_stem_transpiration[cell_id]
-                * 1.8015e-11
-                * 1000
             )
 
-            # Add per-cell, per-plant uptake to the data object
-            self.data["plant_ammonium_uptake"][cell_id] = sum(ammonium_uptake)
-            self.data["plant_nitrate_uptake"][cell_id] = sum(nitrate_uptake)
-            self.data["plant_phosphorus_uptake"][cell_id] = sum(phosphorous_uptake)
+            # Aggregate cohort uptake across all individuals and convert the total
+            # cell mass in grams per update to a soil-facing rate [kg m-2 day-1].
+            self.data["plant_ammonium_uptake"][cell_id] = self.convert_to_soil_units(
+                input_mass=np.asarray(np.sum(ammonium_uptake * individual_counts))
+            )
+            self.data["plant_nitrate_uptake"][cell_id] = self.convert_to_soil_units(
+                input_mass=np.asarray(np.sum(nitrate_uptake * individual_counts))
+            )
+            self.data["plant_phosphorus_uptake"][cell_id] = self.convert_to_soil_units(
+                input_mass=np.asarray(np.sum(phosphorous_uptake * individual_counts))
+            )
 
             # Add per-stem uptake to the biomass surplus pools
             self.biomasses[cell_id]._adjust_surpluses(
                 np.stack(
                     [
                         np.zeros_like(phosphorous_uptake),  # No carbon
-                        ammonium_uptake + nitrate_uptake,
-                        phosphorous_uptake,
+                        (ammonium_uptake + nitrate_uptake) * 1e-3,
+                        phosphorous_uptake * 1e-3,
                     ],
                     axis=1,
                 )
@@ -1764,14 +1790,14 @@ class PalmsModel(
     ) -> NDArray[np.floating]:
         """Helper function to convert plant quantities into soil model units.
 
-        The plant model records the GPP allocations (summed over stems) in units of mass
-        (g), whereas the soil model expects inputs into the soil to be expressed as rate
-        per area units (i.e. kg m^-2 day^-1). As well as converting to per area and rate
-        units this function also converts from g to kg.
+        The plant model records GPP allocations and nutrient uptake as mass in grams.
+        The soil model expects inputs into the soil to be expressed as a rate per area
+        (i.e. kg m^-2 day^-1). As well as converting to per area and rate units, this
+        function also converts from g to kg.
 
         Args:
-            input_mass: The mass (of carbon) being passed from the plant model to the
-                soil model [g]
+            input_mass: The mass (of carbon or nutrients) being passed from the plant
+                model to the soil model [g]
 
         Returns:
             The input mass converted to the density rate units that the soil model uses
