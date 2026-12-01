@@ -197,6 +197,7 @@ def test_generate_hourly_forcing(
         month=month,
         days=days,
         latitude=latitude,
+        soil_layer_index=fixture_core_components.layer_structure.index_topsoil_scalar,
         abiotic_constants=abiotic_constants,
     )
 
@@ -254,6 +255,8 @@ def test_generate_hourly_forcing(
         dsr_to_ppfd=abiotic_constants.dsr_to_ppfd,
         leaf_absorptance_non_par=abiotic_constants.leaf_absorptance_non_par,
         par_fraction=abiotic_constants.par_fraction_of_shortwave_radiation,
+        soil_layer_index=fixture_core_components.layer_structure.index_topsoil_scalar,
+        surface_albedo=abiotic_constants.surface_albedo,
     )
     np.testing.assert_allclose(
         monthly_mean_sw_abs,
@@ -727,6 +730,7 @@ def test_run_hour_step_orchestration(
         month=1,
         days=days,
         latitude=0,
+        soil_layer_index=layer_structure.index_topsoil_scalar,
         abiotic_constants=abiotic_constants,
     )
 

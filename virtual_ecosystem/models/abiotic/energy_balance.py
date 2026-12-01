@@ -980,27 +980,31 @@ def calculate_total_absorbed_shortwave_radiation(
     dsr_to_ppfd: float,
     leaf_absorptance_non_par: float,
     par_fraction: float,
+    soil_layer_index: int,
+    surface_albedo: float,
 ) -> NDArray[np.floating]:
-    """Compute total absorbed shortwave radiation contributing to leaf energy balance.
+    """Compute absorbed shortwave radiation contributing to energy balance.
 
     Shortwave (SW) radiation is partitioned into:
       - PAR (photosynthetically active radiation)
       - non-PAR (primarily near-infrared, NIR)
 
-    The plant model provides absorbed broadband shortwave radiation and light use
-    efficiency (g C per mol photons). The plant model's broadband-shortwave-to-PPFD
-    conversion is applied to absorbed shortwave radiation, and the LUE-derived carbon
-    assimilation is converted to chemical energy. This energy is removed from absorbed
-    PAR; remaining PAR and absorbed non-PAR contribute to heat.
+    The plant model provides canopy-absorbed broadband shortwave radiation, radiation
+    reaching the soil, and light use efficiency (g C per mol photons). The
+    broadband-shortwave-to-PPFD conversion is applied to canopy absorption, and the
+    LUE-derived carbon assimilation is converted to chemical energy. This energy is
+    removed from canopy-absorbed PAR; remaining PAR and absorbed non-PAR contribute to
+    heat.
 
-    This function calculates the total absorbed shortwave radiation that contributes to
-    the leaf energy balance by combining the absorbed PAR (adjusted for photosynthesis)
-    and the absorbed non-PAR radiation (adjusted for leaf absorptance and vertical
-    distribution).
+    Canopy absorption is calculated by combining absorbed PAR (adjusted for
+    photosynthesis) and absorbed non-PAR radiation (adjusted for leaf absorptance and
+    vertical distribution). Radiation reaching the soil is adjusted separately using
+    the surface albedo.
 
     Args:
         downward_shortwave_radiation: Incoming shortwave radiation [W m-2]
-        shortwave_absorption_by_canopy: Absorbed shortwave radiation by canopy [W m-2]
+        shortwave_absorption_by_canopy: Canopy-absorbed shortwave and soil-incident
+            shortwave radiation by layer [W m-2]
         light_use_efficiency: Plant light use efficiency [g C mol-1 photons]
         photosynthetic_energy_content_of_carbon: Chemical energy stored per gram of
             fixed carbon [J gC-1]
@@ -1009,6 +1013,8 @@ def calculate_total_absorbed_shortwave_radiation(
         leaf_absorptance_non_par: Fraction of non-PAR radiation absorbed by the leaf
             (0-1).
         par_fraction: Fraction of total shortwave radiation that is PAR (0-1).
+        soil_layer_index: Index of the topsoil layer in the radiation arrays.
+        surface_albedo: Fraction of shortwave radiation reflected by the soil (0-1).
 
     Returns:
         Total absorbed shortwave radiation contributing to heat [W m-2]
@@ -1040,12 +1046,18 @@ def calculate_total_absorbed_shortwave_radiation(
         * photosynthetic_energy_content_of_carbon
     )
     photosynthesis_energy = np.minimum(photosynthesis_energy, absorbed_par)
+    photosynthesis_energy[soil_layer_index] = 0.0
     par_heat = absorbed_par - photosynthesis_energy
 
-    # Total absorbed shortwave radiation contributing to heat
-    total_abs = par_heat + shortwave_non_par_absorbed
+    # Radiation in the soil layer is incident radiation, not leaf absorption.
+    soil_absorptance = 1.0 - surface_albedo
+    soil_radiation = shortwave_absorption_by_canopy[soil_layer_index]
+    par_heat[soil_layer_index] = soil_radiation * par_fraction * soil_absorptance
+    shortwave_non_par_absorbed[soil_layer_index] = (
+        soil_radiation * (1.0 - par_fraction) * soil_absorptance
+    )
 
-    return total_abs
+    return par_heat + shortwave_non_par_absorbed
 
 
 def secant_solve_cells_layers(

@@ -950,37 +950,46 @@ def test_total_absorbed_shortwave_radiation(
     )
 
     data = dummy_climate_data
-    canopy_index = fixture_core_components.layer_structure.index_filled_canopy
+    soil_layer_index = fixture_core_components.layer_structure.index_topsoil_scalar
 
     downward_sw = data.get_time_slice("downward_shortwave_radiation", 0).to_numpy()
-    canopy_absorption = data["shortwave_absorption"][canopy_index].to_numpy()
-    light_use_efficiency = data["light_use_efficiency"][canopy_index].to_numpy()
+    shortwave_absorption = data["shortwave_absorption"].to_numpy()
+    light_use_efficiency = data["light_use_efficiency"].to_numpy()
 
-    weights = compute_weights_from_absorbed_radiation(radiation=canopy_absorption)
+    weights = compute_weights_from_absorbed_radiation(radiation=shortwave_absorption)
     result = calculate_total_absorbed_shortwave_radiation(
         downward_shortwave_radiation=downward_sw,
-        shortwave_absorption_by_canopy=canopy_absorption,
+        shortwave_absorption_by_canopy=shortwave_absorption,
         par_fraction=0.48,
         light_use_efficiency=light_use_efficiency,
         photosynthetic_energy_content_of_carbon=39000.0,
         dsr_to_ppfd=2.04,
         leaf_absorptance_non_par=0.5,
+        soil_layer_index=soil_layer_index,
+        surface_albedo=0.125,
     )
 
-    assert result.shape == canopy_absorption.shape
+    assert result.shape == shortwave_absorption.shape
 
-    # Compute upper bound
+    # Compute expected canopy radiation, with soil handled using its albedo.
     shortwave_non_par = downward_sw * (1 - 0.48)
     max_nir_absorbed = 0.5 * shortwave_non_par * weights
-    absorbed_par = canopy_absorption * 0.48
+    absorbed_par = shortwave_absorption * 0.48
     photosynthesis_energy = np.minimum(
-        0.5 * canopy_absorption * 2.04 * 1e-6 * 39000.0,
+        np.maximum(np.nan_to_num(light_use_efficiency), 0.0)
+        * shortwave_absorption
+        * 2.04
+        * 1e-6
+        * 39000.0,
         absorbed_par,
     )
+    photosynthesis_energy[soil_layer_index] = 0.0
     expected_result = absorbed_par - photosynthesis_energy + max_nir_absorbed
+    expected_result[soil_layer_index] = shortwave_absorption[soil_layer_index] * (
+        1.0 - 0.125
+    )
 
-    # Build mask: only test where all relevant values are finite
-    valid_mask = np.isfinite(canopy_absorption)
+    valid_mask = np.isfinite(shortwave_absorption)
 
     np.testing.assert_allclose(
         result[valid_mask],
@@ -990,6 +999,23 @@ def test_total_absorbed_shortwave_radiation(
 
     # Non-negative check
     assert np.all(result[valid_mask] >= 0)
+
+
+def test_total_absorbed_shortwave_radiation_uses_soil_albedo():
+    """Test that bare soil absorbs radiation according to its albedo, not leaf LUE."""
+    result = calculate_total_absorbed_shortwave_radiation(
+        downward_shortwave_radiation=np.array([100.0]),
+        shortwave_absorption_by_canopy=np.array([[100.0]]),
+        light_use_efficiency=np.array([[1.0]]),
+        photosynthetic_energy_content_of_carbon=39000.0,
+        dsr_to_ppfd=2.04,
+        leaf_absorptance_non_par=0.5,
+        par_fraction=0.46,
+        soil_layer_index=0,
+        surface_albedo=0.125,
+    )
+
+    np.testing.assert_allclose(result, [[87.5]])
 
 
 def test_secant_nan_handling():

@@ -257,6 +257,7 @@ def generate_hourly_forcing(
     month: int,
     days: int,
     latitude: float,
+    soil_layer_index: int,
     abiotic_constants: AbioticConstants,
 ) -> dict[str, Any]:
     """Generate hourly profiles for atmospheric forcing variables.
@@ -272,6 +273,7 @@ def generate_hourly_forcing(
         month: Current month (1-12)
         days: Number of days per month
         latitude: Latitude of the location, [degrees]
+        soil_layer_index: Index of the topsoil layer in the radiation arrays
         abiotic_constants: Set of constants for abiotic model
 
     Returns:
@@ -290,6 +292,8 @@ def generate_hourly_forcing(
             leaf_absorptance_non_par=abiotic_constants.leaf_absorptance_non_par,
             par_fraction=abiotic_constants.par_fraction_of_shortwave_radiation,
             dsr_to_ppfd=abiotic_constants.dsr_to_ppfd,
+            soil_layer_index=soil_layer_index,
+            surface_albedo=abiotic_constants.surface_albedo,
         )
     )
 
@@ -1129,6 +1133,7 @@ def run_microclimate(
         month=month,
         days=days,
         latitude=latitude,
+        soil_layer_index=layer_structure.index_topsoil_scalar,
         abiotic_constants=abiotic_constants,
     )
 
