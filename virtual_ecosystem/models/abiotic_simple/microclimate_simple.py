@@ -404,10 +404,12 @@ def calculate_vapour_pressure_deficit(
     )
     saturation_vapour_pressure = saturation_vapour_pressure_numpy
     actual_vapour_pressure = saturation_vapour_pressure * (relative_humidity / 100)
+    actual_vapour_pressure.attrs = {}
+    vapour_pressure_deficit = saturation_vapour_pressure - actual_vapour_pressure
+    vapour_pressure_deficit.attrs = {}
+
     output["vapour_pressure"] = actual_vapour_pressure
-    output["vapour_pressure_deficit"] = (
-        saturation_vapour_pressure - actual_vapour_pressure
-    )
+    output["vapour_pressure_deficit"] = vapour_pressure_deficit
     return output
 
 
