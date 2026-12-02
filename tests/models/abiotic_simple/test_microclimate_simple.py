@@ -121,11 +121,18 @@ def test_varying_canopy_calculate_vapour_pressure_deficit(
     lyr_strct = fixture_core_components.layer_structure
 
     data = dummy_climate_data
-    result = calculate_vapour_pressure_deficit(
-        temperature=data["air_temperature"],
-        relative_humidity=data["relative_humidity"],
-        pyrealm_core_constants=fixture_pyrealm_config.core,
-    )
+    relative_humidity = data["relative_humidity"].copy()
+    relative_humidity.attrs["units"] = "%"
+    with xr.set_options(keep_attrs=True):
+        result = calculate_vapour_pressure_deficit(
+            temperature=data["air_temperature"],
+            relative_humidity=relative_humidity,
+            pyrealm_core_constants=fixture_pyrealm_config.core,
+        )
+
+    for variable in result.values():
+        assert "units" not in variable.attrs
+
     exp_output = lyr_strct.from_template()
     exp_output[lyr_strct.index_filled_atmosphere] = [
         [0.263742, 0.504452, 0.833445, 1.341337],

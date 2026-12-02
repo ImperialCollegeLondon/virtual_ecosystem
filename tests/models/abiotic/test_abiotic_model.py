@@ -236,17 +236,23 @@ def test_setup_and_update_abiotic_model(
     from virtual_ecosystem.models.abiotic.abiotic_model import AbioticModel
 
     lyr_strct = fixture_core_components.layer_structure
+    fixture_abiotic_init_data.data["relative_humidity_ref"].attrs["units"] = "%"
 
     # initialise model
-    model = AbioticModel(
-        data=fixture_abiotic_init_data,
-        core_components=fixture_core_components,
-        latitude=0.0,
-    )
+    with xr.set_options(keep_attrs=True):
+        model = AbioticModel(
+            data=fixture_abiotic_init_data,
+            core_components=fixture_core_components,
+            latitude=0.0,
+        )
 
     # check all variables are initialised in data object
     for var in model.vars_populated_by_init:
         assert var in model.data
+
+    for var in ("vapour_pressure_ref", "vapour_pressure_deficit_ref"):
+        assert model.data[var].attrs["unit"] == "kPa"
+        assert "units" not in model.data[var].attrs
 
     # Test that VPD was calculated for all time steps
     xr.testing.assert_allclose(
