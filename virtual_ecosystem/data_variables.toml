@@ -182,22 +182,8 @@ variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
-description = "Daily actual transpiration after soil water limitation"
-name = "actual_transpiration_daily"
-unit = "mm"
-variable_type = "float"
-
-[[variable]]
-axis = ["spatial"]
 description = "Transpiration from the canopy and subcanopy"
 name = "transpiration"
-unit = "mm"
-variable_type = "float"
-
-[[variable]]
-axis = ["spatial"]
-description = "Update-interval total actual transpiration after soil water limitation"
-name = "actual_transpiration"
 unit = "mm"
 variable_type = "float"
 
