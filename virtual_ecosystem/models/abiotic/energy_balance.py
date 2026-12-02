@@ -54,12 +54,14 @@ from typing import Any, cast
 
 import numpy as np
 from numpy.typing import NDArray
+from pyrealm.constants import CoreConst as PyrealmCoreConst
 from xarray import DataArray
 
 from virtual_ecosystem.core.core_components import LayerStructure
 from virtual_ecosystem.core.logger import LOGGER
 from virtual_ecosystem.core.model_config import CoreConstants
 from virtual_ecosystem.models.abiotic.abiotic_tools import (
+    calculate_specific_humidity,
     compute_weights_from_absorbed_radiation,
     set_unintended_nan_to_zero,
     to_shape,
@@ -309,7 +311,7 @@ def calculate_absorbed_longwave_radiation(
 
     # Create masks for canopy and vegetation layers
     canopy_layer_mask = np.zeros(n_layers, dtype=bool)
-    canopy_layer_mask[np.atleast_1d(idx.canopy)] = True
+    canopy_layer_mask[np.atleast_1d(idx.canopy_all)] = True
 
     vegetation_mask = ~np.isnan(leaf_area_index)
     vegetation_mask[idx.topsoil, :] = False
@@ -395,7 +397,11 @@ def calculate_absorbed_longwave_radiation(
             canopy_absorbed = leaf_emissivity * (
                 f_sky * lw_sky + f_soil * lw_soil + f_veg * lw_veg
             )
-            absorbed[i] = np.where(lai[i] > 0, canopy_absorbed, 0.0)
+            absorbed[i] = np.where(
+                np.isnan(leaf_area_index[i]),
+                np.nan,
+                np.where(lai[i] > 0, canopy_absorbed, 0.0),
+            )
 
     return absorbed
 
@@ -705,6 +711,15 @@ def calculate_energy_balance_residual(
         time_interval=seconds_to_hour,
     )
 
+    canopy_present = np.isfinite(absorbed_longwave_radiation)
+    longwave_emission_canopy = np.where(
+        canopy_present, longwave_emission_canopy, np.nan
+    )
+    sensible_heat_flux_canopy = np.where(
+        canopy_present, sensible_heat_flux_canopy, np.nan
+    )
+    latent_heat_flux_canopy = np.where(canopy_present, latent_heat_flux_canopy, np.nan)
+
     # Net radiation, [W m-2]
     net_radiation = (
         absorbed_shortwave_radiation
@@ -840,11 +855,13 @@ def update_specific_humidity(
 
 def update_humidity_vpd(
     saturated_vapour_pressure: NDArray[np.floating],
+    temperature: NDArray[np.floating],
     specific_humidity_mixed: NDArray[np.floating],
     atmospheric_pressure: NDArray[np.floating],
     layer_thickness: NDArray[np.floating],
     molecular_weight_ratio_water_to_dry_air: float,
     dry_air_factor: float,
+    pyrealm_core_constants: PyrealmCoreConst,
     density_air: NDArray[np.floating],
     cell_area: float,
     limits_relative_humidity: tuple[float, float, float],
@@ -855,12 +872,14 @@ def update_humidity_vpd(
 
     Args:
         saturated_vapour_pressure: Saturated vapour pressure, [kPa]
+        temperature: Air temperature, [C]
         specific_humidity_mixed: Specific humidity vertically mixed, [kg kg-1]
         atmospheric_pressure: Atmospheric pressure, [kPa]
         layer_thickness: Layer thickness, [m]
         molecular_weight_ratio_water_to_dry_air: Molecular weight ratio of water to dry
             air, dimensionless
         dry_air_factor: Complement of water_to_air_mass_ratio, accounting for dry air
+        pyrealm_core_constants: Pyrealm core constants
         density_air: Density of air, [kg m-3]
         cell_area: Grid cell area, [m2]
         limits_relative_humidity: Realistic bounds of relative humidity, []
@@ -883,11 +902,14 @@ def update_humidity_vpd(
 
     # Saturation constraint and condensation
     # Saturation specific humidity
-    saturation_specific_humidity = (
-        molecular_weight_ratio_water_to_dry_air
-        + dry_air_factor * saturated_vapour_pressure
-    ) / np.maximum(
-        atmospheric_pressure - saturated_vapour_pressure, denominator_tolerance
+    saturation_specific_humidity = calculate_specific_humidity(
+        air_temperature=temperature,
+        relative_humidity=np.full_like(temperature, 100.0),
+        atmospheric_pressure=atmospheric_pressure,
+        molecular_weight_ratio_water_to_dry_air=(
+            molecular_weight_ratio_water_to_dry_air
+        ),
+        pyrealm_core_constants=pyrealm_core_constants,
     )
 
     # Negative values mean supersaturation
@@ -1264,7 +1286,11 @@ def solve_canopy_temperature_with_air_coupling(
 
     # Solver-owned working arrays
     air_temperature = state["air_temperature"].copy()
-    canopy_temperature = state["canopy_temperature"].copy()
+    canopy_temperature = np.where(
+        np.isfinite(static["absorbed_longwave_radiation"]),
+        state["canopy_temperature"],
+        np.nan,
+    )
     air_temperature_above = state["air_temperature"][idx.above].copy()
 
     # Set initial conservative integration time step

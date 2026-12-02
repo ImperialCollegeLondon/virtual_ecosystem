@@ -175,15 +175,15 @@ variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
-description = "Transpiration from the canopy and subcanopy"
-name = "transpiration"
+description = "Update-interval total actual transpiration after soil water limitation"
+name = "actual_transpiration"
 unit = "mm"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
-description = "Update-interval total actual transpiration after soil water limitation"
-name = "actual_transpiration"
+description = "Transpiration from the canopy and subcanopy"
+name = "transpiration"
 unit = "mm"
 variable_type = "float"
 
@@ -569,7 +569,7 @@ variable_type = "float"
 axis = ["spatial"]
 description = "Specific humidity of air"
 name = "specific_humidity"
-unit = "g kg-1"
+unit = "kg kg-1"
 variable_type = ""
 
 [[variable]]
@@ -968,91 +968,91 @@ variable_type = "float"
 axis = ["spatial"]
 description = "Soil low molecular weight organic pool. Carbon, nitrogen and phosphorous content"
 name = "soil_cnp_pool_lmwc"
-unit = "kg m^-3"
+unit = "kg m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Soil mineral associated organic matter pool. Carbon, nitrogen and phosphorous content"
 name = "soil_cnp_pool_maom"
-unit = "kg m^-3"
+unit = "kg m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Soil bacterial biomass (carbon) pool"
 name = "soil_c_pool_bacteria"
-unit = "kg{C} m^-3"
+unit = "kg{C} m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Soil saprotrophic fungal biomass (carbon) pool"
 name = "soil_c_pool_saprotrophic_fungi"
-unit = "kg{C} m^-3"
+unit = "kg{C} m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Soil arbuscular mycorrhizal fungal biomass (carbon) pool"
 name = "soil_c_pool_arbuscular_mycorrhiza"
-unit = "kg{C} m^-3"
+unit = "kg{C} m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Soil ectomycorrhizal fungal biomass (carbon) pool"
 name = "soil_c_pool_ectomycorrhiza"
-unit = "kg{C} m^-3"
+unit = "kg{C} m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Particulate organic matter pool. Carbon, nitrogen and phosphorous content"
 name = "soil_cnp_pool_pom"
-unit = "kg m^-3"
+unit = "kg m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Necrotic organic matter pool. Carbon, nitrogen and phosphorous content"
 name = "soil_cnp_pool_necromass"
-unit = "kg m^-3"
+unit = "kg m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Amount of nitrogen contained in the soil ammonium (NH4+) pool"
 name = "soil_n_pool_ammonium"
-unit = "kg{N} m^-3"
+unit = "kg{N} m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Amount of nitrogen contained in the soil nitrate (NO3-) pool"
 name = "soil_n_pool_nitrate"
-unit = "kg{N} m^-3"
+unit = "kg{N} m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Amount of phosphorus in a primary mineral form"
 name = "soil_p_pool_primary"
-unit = "kg{P} m^-3"
+unit = "kg{P} m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Amount of inorganic phosphorus that is associated with secondary minerals"
 name = "soil_p_pool_secondary"
-unit = "kg{P} m^-3"
+unit = "kg{P} m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Amount of inorganic phosphorus that is in a labile form"
 name = "soil_p_pool_labile"
-unit = "kg{P} m^-3"
+unit = "kg{P} m-3"
 variable_type = "float"
 
 [[variable]]
@@ -1066,42 +1066,42 @@ variable_type = "float"
 axis = ["spatial"]
 description = "Above ground metabolic litter pool, carbon, nitrogen and phosphorus mass"
 name = "litter_pool_above_metabolic_cnp"
-unit = "kg m^-2"
+unit = "kg m-2"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Above ground structural litter pool, carbon, nitrogen and phosphorus mass"
 name = "litter_pool_above_structural_cnp"
-unit = "kg m^-2"
+unit = "kg m-2"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Woody litter pool, carbon, nitrogen and phosphorus mass"
 name = "litter_pool_woody_cnp"
-unit = "kg m^-2"
+unit = "kg m-2"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Below ground metabolic litter pool, carbon, nitrogen and phosphorus mass"
 name = "litter_pool_below_metabolic_cnp"
-unit = "kg m^-2"
+unit = "kg m-2"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Below ground structural litter pool, carbon, nitrogen and phosphorus mass"
 name = "litter_pool_below_structural_cnp"
-unit = "kg m^-2"
+unit = "kg m-2"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Rate of carbon, nitrogen and phosphorus addition to soil from litter"
 name = "litter_mineralisation_rate_cnp"
-unit = "kg m^-3 day^-1"
+unit = "kg m-3 day-1"
 variable_type = "float"
 
 [[variable]]
@@ -1171,14 +1171,14 @@ variable_type = "float"
 axis = ["spatial"]
 description = "Flow rates of carbon, nitrogen and phosphorous into the soil due to animal excrement decay"
 name = "decomposed_excrement_cnp"
-unit = "kg m^-2 day^-1"
+unit = "kg m-2 day-1"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Flow rates of carbon, nitrogen and phosphorous into the soil due to animal carcass decay"
 name = "decomposed_carcasses_cnp"
-unit = "kg m^-2 day^-1"
+unit = "kg m-2 day-1"
 variable_type = "float"
 
 [[variable]]
@@ -1248,42 +1248,42 @@ variable_type = "float"
 axis = ["spatial"]
 description = "Rate at which carbon, nitrogen and phosphorus components of soil particulate organic matter are consumed by animals"
 name = "animal_pom_consumption_cnp"
-unit = "kg m^-3 day^-1"
+unit = "kg m-3 day-1"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Rate at which soil bacteria are being consumed by animals"
 name = "animal_bacteria_consumption"
-unit = "kg C m^-3 day^-1"
+unit = "kg C m-3 day-1"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Rate at which saprotrophic soil fungi are being consumed by animals"
 name = "animal_saprotrophic_fungi_consumption"
-unit = "kg C m^-3 day^-1"
+unit = "kg C m-3 day-1"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Rate at which ectomycorrhizal soil fungi are being consumed by animals"
 name = "animal_ectomycorrhiza_consumption"
-unit = "kg C m^-3 day^-1"
+unit = "kg C m-3 day-1"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Rate at which arbuscular mycorrhizal soil fungi are being consumed by animals"
 name = "animal_arbuscular_mycorrhiza_consumption"
-unit = "kg C m^-3 day^-1"
+unit = "kg C m-3 day-1"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Density (of carbon, nitrogen and phosphorous) of fungal fruiting bodies growing from the soil"
 name = "fungal_fruiting_bodies_cnp"
-unit = "kg m^-2"
+unit = "kg m-2"
 variable_type = "float"
 
 [[variable]]
@@ -1353,35 +1353,35 @@ variable_type = "float"
 axis = ["spatial"]
 description = "Rate at which plants are supplying carbon to their soil-living symbiotic partners"
 name = "plant_symbiote_carbon_supply"
-unit = "kg C m^-2 day^-1"
+unit = "kg C m-2 day-1"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Rate at which plants exude carbohydrates from their roots into the soil"
 name = "root_carbohydrate_exudation"
-unit = "kg C m^-2 day^-1"
+unit = "kg C m-2 day-1"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Concentration of dissolved nitrate in the topsoil layer"
 name = "dissolved_nitrate"
-unit = "kg{N} m^-3"
+unit = "kg{N} m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Concentration of dissolved ammonium in the topsoil layer"
 name = "dissolved_ammonium"
-unit = "kg{N} m^-3"
+unit = "kg{N} m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Concentration of dissolved labile inorganic phosphorus in the topsoil layer"
 name = "dissolved_phosphorus"
-unit = "kg{P} m^-3"
+unit = "kg{P} m-3"
 variable_type = "float"
 
 [[variable]]
@@ -1416,21 +1416,21 @@ variable_type = "float"
 axis = ["spatial"]
 description = "Rate at which plants uptake ammonium from the soil"
 name = "plant_ammonium_uptake"
-unit = "kg N m^-2 day^-1"
+unit = "kg N m-2 day-1"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Rate at which plants uptake nitrate from the soil"
 name = "plant_nitrate_uptake"
-unit = "kg N m^-2 day^-1"
+unit = "kg N m-2 day-1"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Rate at which plants uptake labile inorganic phosphorus from the soil"
 name = "plant_phosphorus_uptake"
-unit = "kg P m^-2 day^-1"
+unit = "kg P m-2 day-1"
 variable_type = "float"
 
 [[variable]]
@@ -1451,28 +1451,28 @@ variable_type = "float"
 axis = ["spatial"]
 description = "Amount of bacterial enzyme class which breaks down particulate organic matter"
 name = "soil_enzyme_pom_bacteria"
-unit = "kg{C} m^-3"
+unit = "kg{C} m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Amount of bacterial enzyme class which breaks down mineral associated organic matter"
 name = "soil_enzyme_maom_bacteria"
-unit = "kg{C} m^-3"
+unit = "kg{C} m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Amount of fungal enzyme class which breaks down particulate organic matter"
 name = "soil_enzyme_pom_fungi"
-unit = "kg{C} m^-3"
+unit = "kg{C} m-3"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
 description = "Amount of fungal enzyme class which breaks down mineral associated organic matter"
 name = "soil_enzyme_maom_fungi"
-unit = "kg{C} m^-3"
+unit = "kg{C} m-3"
 variable_type = "float"
 
 [[variable]]
@@ -1563,14 +1563,14 @@ variable_type = "float"
 axis = ["spatial"]
 description = "C, N, and P masses of subcanopy seedbank consumed by animals."
 name = "subcanopy_seedbank_cnp_consumed"
-unit = "kg C m^-2"
+unit = "kg C m-2"
 variable_type = "float"
 
 [[variable]]
 axis = ["spatial"] # elements
 description = "C, N, and P masses for the subcanopy seedbank CNP"
 name = "subcanopy_seedbank_cnp"
-unit = "kg m^-2"
+unit = "kg m-2"
 variable_type = "float"
 
 [[variable]]
@@ -1647,7 +1647,7 @@ variable_type = "float"
 axis = ["spatial"]
 description = "Rate of decay (C, N, and P) of fallen fruit into the soil"
 name = "fallen_fruit_decay_cnp"
-unit = "kg m^-2 day^-1"
+unit = "kg m-2 day-1"
 variable_type = "float"
 
 [[variable]]

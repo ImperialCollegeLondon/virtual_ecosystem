@@ -242,6 +242,9 @@ def test_setup_and_update_hydrology_model_ranges(
     fixture_configuration.core.timing.__dict__["update_interval_seconds"] = (
         update_interval.to("seconds").magnitude
     )
+    fixture_hydrology_init_data["elevation"].attrs.update(
+        {"long_name": "Surface elevation", "units": "m"}
+    )
     # Initialize core and model
     core_components = CoreComponents(fixture_configuration.core)
     lyr_strct = core_components.layer_structure
@@ -315,6 +318,10 @@ def test_setup_and_update_hydrology_model_ranges(
 
     # Run the update step
     model.update(time_index=1, seed=42)
+
+    resistance_attrs = model.data["aerodynamic_resistance_soil"].attrs
+    assert resistance_attrs["unit"] == "s m-1"
+    assert resistance_attrs["description"] == "Aerodynamic resistance soil"
 
     assert set(model.vars_updated).issubset(model.data.data.data_vars)
     assert set(model.data_object_templates) == set(model.vars_updated)
