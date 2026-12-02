@@ -576,7 +576,7 @@ variable_type = "float"
 axis = ["spatial"]
 description = "Specific humidity of air"
 name = "specific_humidity"
-unit = "g kg-1"
+unit = "kg kg-1"
 variable_type = ""
 
 [[variable]]

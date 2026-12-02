@@ -760,6 +760,7 @@ def test_update_humidity_vpd(
     # Run function
     result = update_humidity_vpd(
         saturated_vapour_pressure=saturated_vapour_pressure,
+        temperature=data["air_temperature"][atm_index].to_numpy(),
         specific_humidity_mixed=data["specific_humidity"][atm_index].to_numpy(),
         layer_thickness=above_ground_layer_thickness,
         atmospheric_pressure=data["atmospheric_pressure"][atm_index].to_numpy(),
@@ -769,6 +770,7 @@ def test_update_humidity_vpd(
         ),
         dry_air_factor=1
         - fixture_core_constants.molecular_weight_ratio_water_to_dry_air,
+        pyrealm_core_constants=pyr_const,
         cell_area=fixture_core_components.grid.cell_area,
         limits_relative_humidity=(0.001, 99.999),
         denominator_tolerance=1e-12,
@@ -802,6 +804,47 @@ def test_update_humidity_vpd(
 
     # Condensation should be >=0
     assert np.all(result["condensation"][~mask] >= 0)
+
+
+def test_update_humidity_vpd_does_not_condense_below_saturation_at_high_temperature(
+    fixture_core_constants,
+):
+    """Air below saturation at high temperature should not produce condensation."""
+
+    from virtual_ecosystem.models.abiotic.energy_balance import (
+        update_humidity_vpd,
+    )
+
+    saturated_vapour_pressure = calculate_vp_sat(
+        tc=np.array([[40.0]]),
+        core_const=PyrealmCoreConst(),
+    )
+    specific_humidity = np.array([[0.04]])
+    atmospheric_pressure = np.array([[101.325]])
+
+    result = update_humidity_vpd(
+        saturated_vapour_pressure=saturated_vapour_pressure,
+        temperature=np.array([[40.0]]),
+        specific_humidity_mixed=specific_humidity,
+        atmospheric_pressure=atmospheric_pressure,
+        layer_thickness=np.ones_like(specific_humidity),
+        molecular_weight_ratio_water_to_dry_air=(
+            fixture_core_constants.molecular_weight_ratio_water_to_dry_air
+        ),
+        dry_air_factor=1
+        - fixture_core_constants.molecular_weight_ratio_water_to_dry_air,
+        pyrealm_core_constants=PyrealmCoreConst(),
+        density_air=np.ones_like(specific_humidity),
+        cell_area=1.0,
+        limits_relative_humidity=(0.001, 99.999),
+        limits_vapour_pressure_deficit=(0.01, 50),
+        denominator_tolerance=1e-12,
+    )
+
+    np.testing.assert_array_equal(
+        result["condensation"], np.zeros_like(specific_humidity)
+    )
+    np.testing.assert_allclose(result["specific_humidity"], specific_humidity)
 
 
 def test_calculate_latent_heat_flux(dummy_climate_data, fixture_core_components):

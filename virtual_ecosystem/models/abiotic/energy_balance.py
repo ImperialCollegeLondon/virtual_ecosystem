@@ -54,12 +54,14 @@ from typing import Any, cast
 
 import numpy as np
 from numpy.typing import NDArray
+from pyrealm.constants import CoreConst as PyrealmCoreConst
 from xarray import DataArray
 
 from virtual_ecosystem.core.core_components import LayerStructure
 from virtual_ecosystem.core.logger import LOGGER
 from virtual_ecosystem.core.model_config import CoreConstants
 from virtual_ecosystem.models.abiotic.abiotic_tools import (
+    calculate_specific_humidity,
     compute_weights_from_absorbed_radiation,
     set_unintended_nan_to_zero,
     to_shape,
@@ -867,11 +869,13 @@ def update_specific_humidity(
 
 def update_humidity_vpd(
     saturated_vapour_pressure: NDArray[np.floating],
+    temperature: NDArray[np.floating],
     specific_humidity_mixed: NDArray[np.floating],
     atmospheric_pressure: NDArray[np.floating],
     layer_thickness: NDArray[np.floating],
     molecular_weight_ratio_water_to_dry_air: float,
     dry_air_factor: float,
+    pyrealm_core_constants: PyrealmCoreConst,
     density_air: NDArray[np.floating],
     cell_area: float,
     limits_relative_humidity: tuple[float, float, float],
@@ -882,12 +886,14 @@ def update_humidity_vpd(
 
     Args:
         saturated_vapour_pressure: Saturated vapour pressure, [kPa]
+        temperature: Air temperature, [C]
         specific_humidity_mixed: Specific humidity vertically mixed, [kg kg-1]
         atmospheric_pressure: Atmospheric pressure, [kPa]
         layer_thickness: Layer thickness, [m]
         molecular_weight_ratio_water_to_dry_air: Molecular weight ratio of water to dry
             air, dimensionless
         dry_air_factor: Complement of water_to_air_mass_ratio, accounting for dry air
+        pyrealm_core_constants: Pyrealm core constants
         density_air: Density of air, [kg m-3]
         cell_area: Grid cell area, [m2]
         limits_relative_humidity: Realistic bounds of relative humidity, []
@@ -910,11 +916,14 @@ def update_humidity_vpd(
 
     # Saturation constraint and condensation
     # Saturation specific humidity
-    saturation_specific_humidity = (
-        molecular_weight_ratio_water_to_dry_air
-        + dry_air_factor * saturated_vapour_pressure
-    ) / np.maximum(
-        atmospheric_pressure - saturated_vapour_pressure, denominator_tolerance
+    saturation_specific_humidity = calculate_specific_humidity(
+        air_temperature=temperature,
+        relative_humidity=np.full_like(temperature, 100.0),
+        atmospheric_pressure=atmospheric_pressure,
+        molecular_weight_ratio_water_to_dry_air=(
+            molecular_weight_ratio_water_to_dry_air
+        ),
+        pyrealm_core_constants=pyrealm_core_constants,
     )
 
     # Negative values mean supersaturation

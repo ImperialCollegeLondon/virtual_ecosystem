@@ -780,6 +780,7 @@ def update_atmospheric_humidity(
     # Update atmospheric humidity variables, integration interval 1 hour
     output_vars = energy_balance.update_humidity_vpd(
         saturated_vapour_pressure=saturated_vapour_pressure_air,
+        temperature=state["air_temperature"],
         specific_humidity_mixed=specific_humidity_mixed,
         layer_thickness=static["geometry"]["thickness"],
         atmospheric_pressure=static["atmospheric_pressure"],
@@ -788,6 +789,7 @@ def update_atmospheric_humidity(
             core_constants.molecular_weight_ratio_water_to_dry_air
         ),
         dry_air_factor=abiotic_constants.dry_air_factor,
+        pyrealm_core_constants=pyrealm_core_constants,
         cell_area=static["cell_area"],
         limits_relative_humidity=abiotic_bounds.relative_humidity,
         limits_vapour_pressure_deficit=abiotic_bounds.vapour_pressure_deficit,
