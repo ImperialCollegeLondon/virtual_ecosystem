@@ -430,6 +430,7 @@ class HydrologyModel(
         cell_template = self.data["elevation"].copy(
             data=np.zeros(self.data["elevation"].shape)
         )
+        cell_template.attrs = {}
         layer_template = self.layer_structure.from_template().copy(
             data=np.zeros(self.layer_structure.from_template().shape)
         )

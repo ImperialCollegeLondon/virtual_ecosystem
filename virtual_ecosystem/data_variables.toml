@@ -175,6 +175,20 @@ variable_type = "float"
 
 [[variable]]
 axis = ["spatial"]
+description = "Update-interval total actual transpiration after soil water limitation"
+name = "actual_transpiration"
+unit = "mm"
+variable_type = "float"
+
+[[variable]]
+axis = ["spatial"]
+description = "Daily actual transpiration after soil water limitation"
+name = "actual_transpiration_daily"
+unit = "mm"
+variable_type = "float"
+
+[[variable]]
+axis = ["spatial"]
 description = "Transpiration from the canopy and subcanopy"
 name = "transpiration"
 unit = "mm"
@@ -1535,7 +1549,7 @@ variable_type = "float"
 axis = ["spatial"]
 description = "C, N, and P masses of subcanopy vegetation consumed by animals."
 name = "subcanopy_vegetation_cnp_consumed"
-unit = "kg C m^-2"
+unit = "kg m-2"
 variable_type = "float"
 
 [[variable]]
@@ -1549,7 +1563,7 @@ variable_type = "float"
 axis = ["spatial"]
 description = "C, N, and P masses of subcanopy seedbank consumed by animals."
 name = "subcanopy_seedbank_cnp_consumed"
-unit = "kg C m^-2"
+unit = "kg m-2"
 variable_type = "float"
 
 [[variable]]
