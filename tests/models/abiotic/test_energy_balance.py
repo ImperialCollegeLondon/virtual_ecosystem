@@ -183,6 +183,7 @@ def test_calculate_absorbed_longwave_radiation(
     fixture_abiotic_indices,
 ):
     """Test absorbed longwave radiation using diffuse view-factor formulation."""
+    from virtual_ecosystem.models.abiotic.abiotic_tools import build_indices
     from virtual_ecosystem.models.abiotic.energy_balance import (
         calculate_absorbed_longwave_radiation,
     )
@@ -191,7 +192,18 @@ def test_calculate_absorbed_longwave_radiation(
     data = dummy_climate_data
     idx = fixture_abiotic_indices
 
-    leaf_area_index = np.nan_to_num(data["leaf_area_index"].to_numpy(), nan=0.0)
+    leaf_area_index = data["leaf_area_index"].to_numpy().copy()
+    all_canopy_layers = np.flatnonzero(idx.canopy_all)
+    leaf_area_index[all_canopy_layers[0], 0] = np.nan
+
+    disappeared_layer = np.flatnonzero(idx.canopy)[-1]
+    leaf_area_index[disappeared_layer, :] = np.nan
+    canopy_heights = data["layer_heights"].to_numpy()[idx.canopy_all].copy()
+    disappeared_position = np.flatnonzero(all_canopy_layers == disappeared_layer)[0]
+    canopy_heights[disappeared_position, :] = np.nan
+    lyr_str.set_filled_canopy(canopy_heights)
+    idx = build_indices(data=data, layer_structure=lyr_str)
+
     downward_longwave = np.array([400.0, 400.0, 400.0, 400.0])
 
     leaf_emissivity = 0.97
@@ -216,9 +228,13 @@ def test_calculate_absorbed_longwave_radiation(
     # Shape
     assert result.shape == (lyr_str.n_layers, data.grid.n_cells)
 
-    # All values non-negative and finite
-    assert np.all(np.isfinite(result))
-    assert np.all(result >= 0.0)
+    # Missing canopy layers stay missing after the dynamic filled-canopy index updates.
+    np.testing.assert_array_equal(
+        np.isnan(result[idx.canopy_all]),
+        np.isnan(leaf_area_index[idx.canopy_all]),
+    )
+    finite_result = result[np.isfinite(result)]
+    assert np.all(finite_result >= 0.0)
 
     # Surface and topsoil should absorb some longwave
     assert np.all(result[idx.surface, :] > 0.0)
@@ -236,7 +252,7 @@ def test_calculate_absorbed_longwave_radiation(
             assert np.all(result[layer, lai_mask] > 0.0)
 
     # Physical reasonableness: absorbed LW should not be absurdly large
-    assert np.all(result < 1000.0)
+    assert np.all(finite_result < 1000.0)
 
 
 def test_calculate_sensible_heat_flux(dummy_climate_data, fixture_core_components):
@@ -1149,3 +1165,58 @@ def test_solve_canopy_temperature_with_air_coupling(
 
     # Check surface value is finite
     assert np.all(np.isfinite(air_temperature[idx.surface]))
+
+
+def test_missing_canopy_outputs_become_nan_after_layer_disappears(
+    fixture_state_inputs,
+    fixture_static_inputs,
+    fixture_abiotic_constants,
+    fixture_abiotic_indices,
+    fixture_core_constants,
+):
+    """Previously finite canopy values become NaN when absorbed radiation is missing."""
+    from virtual_ecosystem.models.abiotic.energy_balance import (
+        solve_canopy_temperature_with_air_coupling,
+    )
+
+    state = {
+        name: value.copy() if isinstance(value, np.ndarray) else value
+        for name, value in fixture_state_inputs.items()
+    }
+    static = {
+        name: value.copy() if isinstance(value, np.ndarray) else value
+        for name, value in fixture_static_inputs.items()
+    }
+    idx = fixture_abiotic_indices
+    layer = np.flatnonzero(idx.canopy_all)[0]
+    cell = 0
+
+    assert np.isfinite(state["canopy_temperature"][layer, cell])
+    static["absorbed_longwave_radiation"][layer, cell] = np.nan
+
+    canopy_temperature, _, fluxes = solve_canopy_temperature_with_air_coupling(
+        state=state,
+        static=static,
+        abiotic_constants=fixture_abiotic_constants,
+        core_constants=fixture_core_constants,
+        maxiter_air=100,
+        air_temperature_tolerance=1e-4,
+        maxiter_secant=10,
+        convergence_tolerance=1e-6,
+        small_perturbation_second_guess=0.5,
+        denominator_tolerance=1e-12,
+        min_temperature_change=2.0,
+        max_temperature_change=10.0,
+        integration_time_modifier=2.0,
+        idx=idx,
+    )
+
+    assert np.isnan(canopy_temperature[layer, cell])
+    for flux_name in (
+        "longwave_emission",
+        "sensible_heat_flux",
+        "latent_heat_flux",
+        "energy_balance_residual",
+        "net_radiation",
+    ):
+        assert np.isnan(fluxes[flux_name][layer, cell])

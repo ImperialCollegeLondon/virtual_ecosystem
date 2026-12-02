@@ -311,7 +311,7 @@ def calculate_absorbed_longwave_radiation(
 
     # Create masks for canopy and vegetation layers
     canopy_layer_mask = np.zeros(n_layers, dtype=bool)
-    canopy_layer_mask[np.atleast_1d(idx.canopy)] = True
+    canopy_layer_mask[np.atleast_1d(idx.canopy_all)] = True
 
     vegetation_mask = ~np.isnan(leaf_area_index)
     vegetation_mask[idx.topsoil, :] = False
@@ -397,7 +397,11 @@ def calculate_absorbed_longwave_radiation(
             canopy_absorbed = leaf_emissivity * (
                 f_sky * lw_sky + f_soil * lw_soil + f_veg * lw_veg
             )
-            absorbed[i] = np.where(lai[i] > 0, canopy_absorbed, 0.0)
+            absorbed[i] = np.where(
+                np.isnan(leaf_area_index[i]),
+                np.nan,
+                np.where(lai[i] > 0, canopy_absorbed, 0.0),
+            )
 
     return absorbed
 
@@ -733,6 +737,15 @@ def calculate_energy_balance_residual(
         latent_heat_vapourisation=latent_heat_vapourisation,
         time_interval=seconds_to_hour,
     )
+
+    canopy_present = np.isfinite(absorbed_longwave_radiation)
+    longwave_emission_canopy = np.where(
+        canopy_present, longwave_emission_canopy, np.nan
+    )
+    sensible_heat_flux_canopy = np.where(
+        canopy_present, sensible_heat_flux_canopy, np.nan
+    )
+    latent_heat_flux_canopy = np.where(canopy_present, latent_heat_flux_canopy, np.nan)
 
     # Net radiation, [W m-2]
     net_radiation = (
@@ -1270,7 +1283,11 @@ def solve_canopy_temperature_with_air_coupling(
 
     # Solver-owned working arrays
     air_temperature = state["air_temperature"].copy()
-    canopy_temperature = state["canopy_temperature"].copy()
+    canopy_temperature = np.where(
+        np.isfinite(static["absorbed_longwave_radiation"]),
+        state["canopy_temperature"],
+        np.nan,
+    )
     air_temperature_above = state["air_temperature"][idx.above].copy()
 
     # Set initial conservative integration time step
