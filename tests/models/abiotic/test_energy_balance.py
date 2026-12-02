@@ -593,6 +593,106 @@ def test_update_soil_temperature(
             assert np.all(updated_temperature[0, :] > initial_temperature[0, :])
 
 
+def test_update_soil_temperature_conserves_heat_between_layers(
+    dummy_climate_data,
+    fixture_core_components,
+    fixture_abiotic_constants,
+    fixture_core_constants,
+):
+    """Test internal heat transfer conserves energy with an insulated soil base."""
+    from virtual_ecosystem.models.abiotic.energy_balance import update_soil_temperature
+
+    data = dummy_climate_data
+    layer_structure = fixture_core_components.layer_structure
+    soil_temperature = data["soil_temperature"][
+        layer_structure.index_all_soil
+    ].to_numpy()
+    soil_layer_thickness = layer_structure.soil_layer_thickness
+    soil_moisture_volumetric = (
+        data["soil_moisture"][layer_structure.index_all_soil].to_numpy() / 1000.0
+    ) / soil_layer_thickness[:, np.newaxis]
+    time_interval = 3600.0
+    ground_heat_flux = data["ground_heat_flux"].to_numpy()
+
+    updated_temperature = update_soil_temperature(
+        ground_heat_flux=ground_heat_flux,
+        soil_temperature=soil_temperature,
+        soil_layer_thickness=soil_layer_thickness,
+        soil_moisture_volumetric=soil_moisture_volumetric,
+        soil_porosity=fixture_abiotic_constants.soil_porosity,
+        soil_thermal_conductivity_dry=(
+            fixture_abiotic_constants.soil_thermal_conductivity_dry
+        ),
+        soil_thermal_conductivity_saturated=(
+            fixture_abiotic_constants.soil_thermal_conductivity_saturated
+        ),
+        soil_bulk_density=fixture_abiotic_constants.bulk_density_soil,
+        specific_heat_capacity_soil=(
+            fixture_abiotic_constants.specific_heat_capacity_soil
+        ),
+        time_interval=time_interval,
+        density_water=fixture_core_constants.density_water,
+        specific_heat_capacity_water=(
+            fixture_core_constants.specific_heat_capacity_water
+        ),
+        coarse_kersten_factor=fixture_abiotic_constants.coarse_kersten_factor,
+    )
+
+    volumetric_heat_capacity = (
+        fixture_abiotic_constants.bulk_density_soil
+        * fixture_abiotic_constants.specific_heat_capacity_soil
+        + soil_moisture_volumetric
+        * fixture_core_constants.density_water
+        * fixture_core_constants.specific_heat_capacity_water
+    )
+    initial_heat = np.sum(
+        volumetric_heat_capacity * soil_layer_thickness[:, None] * soil_temperature,
+        axis=0,
+    )
+    updated_heat = np.sum(
+        volumetric_heat_capacity * soil_layer_thickness[:, None] * updated_temperature,
+        axis=0,
+    )
+
+    np.testing.assert_allclose(
+        updated_heat - initial_heat,
+        time_interval * ground_heat_flux,
+    )
+    assert updated_temperature[0, 0] < soil_temperature[0, 0]
+    assert updated_temperature[-1, 0] > soil_temperature[-1, 0]
+
+
+def test_update_soil_temperature_subcycles_to_remain_stable():
+    """Test explicit diffusion subcycles for a thin, highly conductive soil profile."""
+    from virtual_ecosystem.models.abiotic.energy_balance import update_soil_temperature
+
+    soil_temperature = np.array([[30.0], [10.0], [0.0]])
+    soil_layer_thickness = np.full(3, 0.01)
+    soil_moisture_volumetric = np.full_like(soil_temperature, 0.2)
+
+    updated_temperature = update_soil_temperature(
+        ground_heat_flux=np.array([0.0]),
+        soil_temperature=soil_temperature,
+        soil_layer_thickness=soil_layer_thickness,
+        soil_moisture_volumetric=soil_moisture_volumetric,
+        soil_porosity=0.45,
+        soil_thermal_conductivity_dry=0.25,
+        soil_thermal_conductivity_saturated=2.5,
+        soil_bulk_density=1300.0,
+        specific_heat_capacity_soil=800.0,
+        time_interval=3600.0,
+        density_water=1000.0,
+        specific_heat_capacity_water=4180.0,
+        coarse_kersten_factor=0.7,
+    )
+
+    assert np.all(updated_temperature <= np.max(soil_temperature))
+    assert np.all(updated_temperature >= np.min(soil_temperature))
+    np.testing.assert_allclose(
+        updated_temperature.mean(), soil_temperature.mean(), atol=1e-12
+    )
+
+
 def test_energy_balance_residual_only(
     dummy_climate_data,
     fixture_abiotic_constants,
@@ -909,35 +1009,72 @@ def test_total_absorbed_shortwave_radiation(
     )
 
     data = dummy_climate_data
-    canopy_index = fixture_core_components.layer_structure.index_filled_canopy
+    soil_layer_index = fixture_core_components.layer_structure.index_topsoil_scalar
 
     downward_sw = data.get_time_slice("downward_shortwave_radiation", 0).to_numpy()
-    canopy_absorption = data["shortwave_absorption"][canopy_index].to_numpy()
+    shortwave_absorption = data["shortwave_absorption"].to_numpy()
+    light_use_efficiency = data["light_use_efficiency"].to_numpy()
 
-    weights = compute_weights_from_absorbed_radiation(radiation=canopy_absorption)
+    weights = compute_weights_from_absorbed_radiation(radiation=shortwave_absorption)
     result = calculate_total_absorbed_shortwave_radiation(
         downward_shortwave_radiation=downward_sw,
-        shortwave_absorption_by_canopy=canopy_absorption,
+        shortwave_absorption_by_canopy=shortwave_absorption,
         par_fraction=0.48,
-        fraction_par_used=0.1,
+        light_use_efficiency=light_use_efficiency,
+        photosynthetic_energy_content_of_carbon=39000.0,
+        dsr_to_ppfd=2.04,
         leaf_absorptance_non_par=0.5,
+        soil_layer_index=soil_layer_index,
+        surface_albedo=0.125,
     )
 
-    assert result.shape == canopy_absorption.shape
+    assert result.shape == shortwave_absorption.shape
 
-    # Compute upper bound
+    # Compute expected canopy radiation, with soil handled using its albedo.
     shortwave_non_par = downward_sw * (1 - 0.48)
     max_nir_absorbed = 0.5 * shortwave_non_par * weights
-    total_available = canopy_absorption + max_nir_absorbed
+    absorbed_par = shortwave_absorption * 0.48
+    photosynthesis_energy = np.minimum(
+        np.maximum(np.nan_to_num(light_use_efficiency), 0.0)
+        * shortwave_absorption
+        * 2.04
+        * 1e-6
+        * 39000.0,
+        absorbed_par,
+    )
+    photosynthesis_energy[soil_layer_index] = 0.0
+    expected_result = absorbed_par - photosynthesis_energy + max_nir_absorbed
+    expected_result[soil_layer_index] = shortwave_absorption[soil_layer_index] * (
+        1.0 - 0.125
+    )
 
-    # Build mask: only test where all relevant values are finite
-    valid_mask = np.isfinite(canopy_absorption)
+    valid_mask = np.isfinite(shortwave_absorption)
 
-    # Energy conservation (only on valid points)
-    assert np.all(result[valid_mask] <= total_available[valid_mask] + 1e-6)
+    np.testing.assert_allclose(
+        result[valid_mask],
+        expected_result[valid_mask],
+        rtol=1e-6,
+    )
 
     # Non-negative check
     assert np.all(result[valid_mask] >= 0)
+
+
+def test_total_absorbed_shortwave_radiation_uses_soil_albedo():
+    """Test that bare soil absorbs radiation according to its albedo, not leaf LUE."""
+    result = calculate_total_absorbed_shortwave_radiation(
+        downward_shortwave_radiation=np.array([100.0]),
+        shortwave_absorption_by_canopy=np.array([[100.0]]),
+        light_use_efficiency=np.array([[1.0]]),
+        photosynthetic_energy_content_of_carbon=39000.0,
+        dsr_to_ppfd=2.04,
+        leaf_absorptance_non_par=0.5,
+        par_fraction=0.46,
+        soil_layer_index=0,
+        surface_albedo=0.125,
+    )
+
+    np.testing.assert_allclose(result, [[87.5]])
 
 
 def test_secant_nan_handling():

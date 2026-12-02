@@ -667,8 +667,6 @@ class PlantsModel(
 
         # Initialize variables that are stored per cell and per element
         cnp_vars = [
-            "stem_turnover_cnp",
-            "root_turnover_cnp",
             "subcanopy_vegetation_litter_cnp",
             "subcanopy_vegetation_cnp",
             "subcanopy_seedbank_litter_cnp",
@@ -682,6 +680,8 @@ class PlantsModel(
             "canopy_foliage_cnp",
             "canopy_seed_cnp",
             "canopy_fruit_cnp",
+            "stem_turnover_cnp",
+            "root_turnover_cnp",
             "foliage_turnover_cnp",
             "seed_turnover_cnp",
             "fruit_turnover_cnp",
@@ -1182,15 +1182,15 @@ class PlantsModel(
             )
 
             # Using GPP as A:
-            #   per_layer_gpp [µg C stem⁻¹ layer⁻¹]
-            #       / C molar mass [g C mol⁻¹]
-            #       -> µmol C stem⁻¹ layer⁻¹
-            #   / iWUE [µmol CO2 mol⁻¹ H2O]
+            #   per_layer_gpp [µg C stem-1 layer-1]
+            #       / C molar mass [g C mol-1]
+            #       -> µmol C stem-1 layer-1
+            #   / iWUE [µmol CO2 mol-1 H2O]
             #       -> mol H2O equivalent
             #   * 1e6
             #       -> µmol H2O
             #   * (VPD / P) [-]
-            #       -> transpiration [µmol H2O stem⁻¹ layer⁻¹]
+            #       -> transpiration [µmol H2O stem-1 layer-1]
             per_layer_transpiration_micromolar = (
                 (
                     per_layer_gpp
@@ -1419,19 +1419,12 @@ class PlantsModel(
             # HANDLE ALLOCATION TO TURNOVER:
             tissue_turnovers = biomasses.apply_turnover(allocation=stem_allocation)
 
-            # Store turnover quantities for tissues aggregated across cohorts in the
-            # data object:
-            # * scale per stem quantities up to the number of individuals,
-            # * sum across cohorts
-            for aggregated_tissue in ("stem", "foliage", "root"):
-                self.data[f"{aggregated_tissue}_turnover_cnp"][cell_id] += (
-                    tissue_turnovers[aggregated_tissue]
-                    * cohorts["n_individuals"].to_numpy()[:, None]
-                ).sum(axis=0)
+            # Turnover values are stored as quantities per grid cell per pft.
+            # Some turnover arrays _require_ partitioning by PFT (for example to support
+            # herbivory of turnover pools) all turnover arrays are exported to the data
+            # object with PFT structure, partly for a more consistent interface and
+            # partly to support more detailed validation and analyses.
 
-            # Expose biomasses that are affected by herbivory and which are currently
-            # structured by PFT: foliage, seed and fruit
-            #
             # Get boolean indices for each pft giving the columns of the cohort biomass
             # data that belong to the PFT.
             #
@@ -1446,27 +1439,30 @@ class PlantsModel(
                 cohorts["pft_name"] == pft for pft in self.flora.pft_name
             ]
 
-            for by_pft_tissue in ("fruit", "seed", "foliage"):
+            # Populate tissue biomasses from turnover
+            for tissue in ("stem", "root", "foliage", "fruit", "seed"):
                 # Calculate the total turnover and standing biomass in each cohort
                 total_turnover_biomass = (
-                    tissue_turnovers[by_pft_tissue]
-                    * cohorts["n_individuals"].to_numpy()[:, None]
-                )
-                total_standing_biomass = (
-                    self.biomasses[cell_id].get_tissue(by_pft_tissue).elemental_masses
+                    tissue_turnovers[tissue]
                     * cohorts["n_individuals"].to_numpy()[:, None]
                 )
 
                 for pft_idx, row_idx in enumerate(cohort_pft_bool_idx):
                     # Extract the cohorts for this PFT and sum across them and insert
                     # into xxx_turnover_cnp arrays
-                    self.data[f"{by_pft_tissue}_turnover_cnp"][cell_id][pft_idx] = (
+                    self.data[f"{tissue}_turnover_cnp"][cell_id][pft_idx] = (
                         total_turnover_biomass[row_idx, :].sum(axis=0)
                     )
 
-                    # Same but for the standing canopy biomass inserted into
-                    # canopy_xxx_cnp arrays
-                    self.data[f"canopy_{by_pft_tissue}_cnp"][cell_id][pft_idx] = (
+            # Populate tissue biomasses in canopy
+            for canopy_tissue in ("foliage", "fruit", "seed"):
+                total_standing_biomass = (
+                    self.biomasses[cell_id].get_tissue(canopy_tissue).elemental_masses
+                    * cohorts["n_individuals"].to_numpy()[:, None]
+                )
+
+                for pft_idx, row_idx in enumerate(cohort_pft_bool_idx):
+                    self.data[f"canopy_{canopy_tissue}_cnp"][cell_id][pft_idx] = (
                         total_standing_biomass[row_idx, :].sum(axis=0)
                     )
 
@@ -1579,26 +1575,15 @@ class PlantsModel(
                 # Get the biomasses of the tissues in the dead stems
                 biomasses_of_dead_stems = self.biomasses[cell_id]
 
-                # Iterate over the tissues moving biomass into the turnover CNP arrays:
-                # 1. For stem and root biomass multiply stem biomasses by the
-                #    number of dead individuals and then sum across cohorts to give
-                #    total aggregated elemental contributions:
-                for aggregated_tissue in ("stem", "root"):
-                    self.data[f"{aggregated_tissue}_turnover_cnp"][cell_id] += (
-                        biomasses_of_dead_stems.get_tissue(
-                            aggregated_tissue
-                        ).elemental_masses
-                        * mortality[:, None]
-                    ).sum(axis=0)
-
-                # 2. Fruit and seed biomasses are stored by PFT so need pooling by PFT.
+                # Iterate over the tissues moving biomass into the turnover CNP arrays
+                # structured by PFT:
                 #    TODO - Some structural overlap here with allocate turnover in GPP.
                 #           Can we share code here? Need a collapse_by_pft method?
                 cohort_pft_bool_idx = [
                     cohorts["pft_name"] == pft for pft in self.flora.pft_name
                 ]
 
-                for by_pft_tissue in ("fruit", "foliage", "seed"):
+                for by_pft_tissue in ("fruit", "foliage", "seed", "stem", "root"):
                     # Calculate the total turnover and standing biomass in each cohort
                     total_turnover_biomass = (
                         biomasses_of_dead_stems.get_tissue(
@@ -1739,43 +1724,48 @@ class PlantsModel(
         )
 
         for cell_id in self.communities.keys():
+            individual_counts = (
+                self.communities[cell_id].cohorts["n_individuals"].to_numpy()
+            )
+
             # Calculate N/P uptake (g N/P per stem) due to transpiration. Multiply:
-            # - Per stem transpiration (µmol H2O per stem)
-            # - Conversion factor from µmol H2O to m^3 (1.08015*10^-11)
-            # - Concentration of N/P uptake (kg m^-3)
-            # - Kg to g (1000)
+            # - Per stem transpiration (litres H2O per stem)
+            # - Conversion factor from litres H2O to m3 (1.0e-3)
+            # - Concentration of N/P uptake (kg m-3)
+            # - Kg to g (1000) -> cancels prior conversion factor numerically
             # TODO: scale by atmospheric pressure and temperature (#927)
             ammonium_uptake = (
                 self.data["dissolved_ammonium"][cell_id].item()
                 * self.per_stem_transpiration[cell_id]
-                * 1.8015e-11
-                * 1000
             )
             nitrate_uptake = (
                 self.data["dissolved_nitrate"][cell_id].item()
                 * self.per_stem_transpiration[cell_id]
-                * 1.8015e-11
-                * 1000
             )
             phosphorous_uptake = (
                 self.data["dissolved_phosphorus"][cell_id].item()
                 * self.per_stem_transpiration[cell_id]
-                * 1.8015e-11
-                * 1000
             )
 
-            # Add per-cell, per-plant uptake to the data object
-            self.data["plant_ammonium_uptake"][cell_id] = sum(ammonium_uptake)
-            self.data["plant_nitrate_uptake"][cell_id] = sum(nitrate_uptake)
-            self.data["plant_phosphorus_uptake"][cell_id] = sum(phosphorous_uptake)
+            # Aggregate cohort uptake across all individuals and convert the total
+            # cell mass in grams per update to a soil-facing rate [kg m-2 day-1].
+            self.data["plant_ammonium_uptake"][cell_id] = self.convert_to_soil_units(
+                input_mass=np.asarray(np.sum(ammonium_uptake * individual_counts))
+            )
+            self.data["plant_nitrate_uptake"][cell_id] = self.convert_to_soil_units(
+                input_mass=np.asarray(np.sum(nitrate_uptake * individual_counts))
+            )
+            self.data["plant_phosphorus_uptake"][cell_id] = self.convert_to_soil_units(
+                input_mass=np.asarray(np.sum(phosphorous_uptake * individual_counts))
+            )
 
             # Add per-stem uptake to the biomass surplus pools
             self.biomasses[cell_id]._adjust_surpluses(
                 np.stack(
                     [
                         np.zeros_like(phosphorous_uptake),  # No carbon
-                        ammonium_uptake + nitrate_uptake,
-                        phosphorous_uptake,
+                        (ammonium_uptake + nitrate_uptake) * 1e-3,
+                        phosphorous_uptake * 1e-3,
                     ],
                     axis=1,
                 )
@@ -1834,14 +1824,14 @@ class PlantsModel(
     ) -> NDArray[np.floating]:
         """Helper function to convert plant quantities into soil model units.
 
-        The plant model records the GPP allocations (summed over stems) in units of mass
-        (g), whereas the soil model expects inputs into the soil to be expressed as rate
-        per area units (i.e. kg m^-2 day^-1). As well as converting to per area and rate
-        units this function also converts from g to kg.
+        The plant model records GPP allocations and nutrient uptake as mass in grams.
+        The soil model expects inputs into the soil to be expressed as a rate per area
+        (i.e. kg m^-2 day^-1). As well as converting to per area and rate units, this
+        function also converts from g to kg.
 
         Args:
-            input_mass: The mass (of carbon) being passed from the plant model to the
-                soil model [g]
+            input_mass: The mass (of carbon or nutrients) being passed from the plant
+                model to the soil model [g]
 
         Returns:
             The input mass converted to the density rate units that the soil model uses
