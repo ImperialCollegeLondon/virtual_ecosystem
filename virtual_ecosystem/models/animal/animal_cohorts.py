@@ -344,19 +344,37 @@ class AnimalCohort:
         if self.functional_group.reproductive_type is ReproductiveType.NONREPRODUCTIVE:
             return
 
+        # The ceiling is a wet body mass: adult mass scaled by the threshold ratio.
+        # With the default ratio of 1.0 the body is capped at adult mass.
         ceiling = (
             self.constants.flow_to_reproductive_mass_threshold
             * self.functional_group.adult_mass
         )
+
+        # Madingley eq. 8: ΔR = max(0, M - M_ceiling). This runs after foraging and
+        # metabolism, so M already includes this step's growth and metabolic loss.
+        # The excess is positive only if the net gain this step has carried the body
+        # past the ceiling.
         excess = self.mass_current - ceiling  # wet [kg]
         if excess <= 0.0:
             return
 
-        excess_cnp = excess / self.wet_per_cnp
+        # Only CNP is stored. Other dry mass and water are fixed multiples of it, so
+        # removing excess / wet_per_cnp of CNP lowers wet body mass by exactly the
+        # excess and leaves the body at the ceiling.
+        excess_cnp = excess / self.wet_per_cnp  # CNP [kg]
+
+        # Split the CNP by body proportions so both pools keep body stoichiometry.
+        # Each element moved is a fraction of the body's CNP below 1, because the
+        # ceiling is positive, so no element can go negative.
         moved = {e: excess_cnp * p for e, p in self.cnp_proportions.items()}
 
+        # Mass moves from body to reproductive mass: CNP is conserved, and
+        # reproductive_mass rises by `excess` wet-equivalent.
         self.mass_cnp.update(**{e: -m for e, m in moved.items()})
         self.reproductive_mass_cnp.update(**moved)
+
+        # The first allocation marks maturity, see _flag_maturity.
         self._flag_maturity()
 
     def grow(self, resource_intake: dict[str, float]) -> dict[str, float]:
