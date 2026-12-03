@@ -292,10 +292,10 @@ $$\alpha = \frac{1.8 \cdot \Theta}{\Theta + 0.3}$$
 $$E_{g} = \frac{\rho_{air}}{R_{a}} \cdot (\alpha \cdot q_{sat}(T_{s}) - q_{g})$$
 
 where $\Theta$ is the available top soil moisture (here {term}`relative soil moisture`)
-, $E_{g}$ is the evaporation flux (W m-2), $\rho_{air}$ is the
-density of air (kg m-3), $R_{a}$ is the aerodynamic resistance (unitless),
-$q_{sat}(T_{s})$ (unitless) is the saturated specific humidity, and
-$q_{g}$ is the {term}`specific soil moisture` near the surface (unitless).
+, $E_{g}$ is the evaporation flux (kg m-2 s-1), $\rho_{air}$ is the
+density of air (kg m-3), $R_{a}$ is the aerodynamic resistance (s m-1),
+$q_{sat}(T_{s})$ is the saturated specific humidity (kg kg-1), and
+$q_{g}$ is the {term}`specific soil moisture` near the surface (kg kg-1).
 
 In a final step, the bare soil evaporation is adjusted to shaded soil evaporation
 {cite:t}`supit_system_1994`:
