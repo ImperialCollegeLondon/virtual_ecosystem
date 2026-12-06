@@ -66,7 +66,7 @@ requires-poetry = ">=2.0"
 [tool.poetry.group.types.dependencies]
 types-dataclasses = "^0.6.6"
 types-jsonschema = "^4.26.0"
-types-tqdm = "^4.70.0.20261122"
+types-tqdm = "^4.70.0.20261201"
 
 [tool.poetry.group.test.dependencies]
 pytest = ">=9.2.0,<10.0.0"
