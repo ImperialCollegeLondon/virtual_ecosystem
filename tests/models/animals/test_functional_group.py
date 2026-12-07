@@ -33,7 +33,7 @@ class TestFunctionalGroup:
                 -0.75,
                 4.23,
                 0.1,
-                {"C": 0.5, "N": 0.3, "P": 0.2},
+                {"C": 0.754325, "N": 0.193772, "P": 0.051903},
             ),
             (
                 "carnivorous_bird",
@@ -53,7 +53,7 @@ class TestFunctionalGroup:
                 -0.75,
                 2.00,
                 0.25,
-                {"C": 0.4, "N": 0.3, "P": 0.3},
+                {"C": 0.793333, "N": 0.175, "P": 0.031667},
             ),
             (
                 "herbivorous_insect_iteroparous",
@@ -73,7 +73,7 @@ class TestFunctionalGroup:
                 -0.75,
                 5.00,
                 0.1,
-                {"C": 0.4, "N": 0.2, "P": 0.4},
+                {"C": 0.831947, "N": 0.154742, "P": 0.013311},
             ),
         ],
     )
@@ -152,7 +152,7 @@ class TestFunctionalGroup:
         )
 
         # Check CNP proportions
-        assert func_group.cnp_proportions == expected_cnp, (
+        assert func_group.cnp_proportions == pytest.approx(expected_cnp, abs=5e-7), (
             f"Expected {expected_cnp} but got {func_group.cnp_proportions} for "
             f"taxa {taxa}."
         )
@@ -588,3 +588,77 @@ def test_resolve_reference_annual_climate_empty_raises(placeholder_annual_temp_t
         _resolve_reference_annual_climate(
             VerticalOccupancy(0), placeholder_annual_temp_terms
         )
+
+
+TAXA_METABOLISM = [
+    ("mammal", "endothermic"),
+    ("bird", "endothermic"),
+    ("reptile", "ectothermic"),
+    ("amphibian", "ectothermic"),
+    ("invertebrate", "ectothermic"),
+]
+
+
+def _make_group(taxa: str, metabolic_type: str, constants):
+    """Build a minimal functional group for the given taxon."""
+    from virtual_ecosystem.models.animal.functional_group import FunctionalGroup
+
+    return FunctionalGroup(
+        name="test",
+        taxa=taxa,
+        diet="herbivore",
+        metabolic_type=metabolic_type,
+        reproductive_environment="terrestrial",
+        reproductive_type="iteroparous",
+        development_type="direct",
+        development_status="adult",
+        offspring_functional_group="test",
+        excretion_type="ureotelic",
+        migration_type="none",
+        vertical_occupancy="ground",
+        birth_mass=1.0,
+        adult_mass=10.0,
+        constants=constants,
+    )
+
+
+@pytest.mark.parametrize("taxa, metabolic_type", TAXA_METABOLISM)
+def test_derived_proportions_match_composition(taxa: str, metabolic_type: str) -> None:
+    """Test derived proportions sum to 1 and equal e_dry / (C_dry + N_dry + P_dry)."""
+    from virtual_ecosystem.models.animal.animal_traits import TaxaType
+    from virtual_ecosystem.models.animal.model_config import AnimalConstants
+
+    constants = AnimalConstants()
+    terms = constants.body_composition_terms[TaxaType(taxa)]
+    dry_sum = terms["C_dry"] + terms["N_dry"] + terms["P_dry"]
+
+    fg = _make_group(taxa, metabolic_type, constants)
+
+    assert fg.body_composition.cnp_fraction_of_dry == pytest.approx(
+        dry_sum, rel=1e-12, abs=0.0
+    )
+    assert sum(fg.cnp_proportions.values()) == pytest.approx(1.0, rel=1e-12, abs=0.0)
+    for element in ("C", "N", "P"):
+        assert fg.cnp_proportions[element] == pytest.approx(
+            terms[f"{element}_dry"] / dry_sum, rel=1e-12, abs=0.0
+        )
+
+
+@pytest.mark.parametrize("taxa, metabolic_type", TAXA_METABOLISM)
+def test_implied_dry_fractions_recover_inputs(taxa: str, metabolic_type: str) -> None:
+    """Test proportion x cnp_fraction_of_dry recovers each input dry fraction.
+
+    This guards against body stoichiometry and body composition drifting apart.
+    Under the old toy table, mammal P came out at 11.6% of dry mass against a
+    cited 3.0%.
+    """
+    from virtual_ecosystem.models.animal.animal_traits import TaxaType
+    from virtual_ecosystem.models.animal.model_config import AnimalConstants
+
+    constants = AnimalConstants()
+    terms = constants.body_composition_terms[TaxaType(taxa)]
+    fg = _make_group(taxa, metabolic_type, constants)
+
+    for element in ("C", "N", "P"):
+        implied = fg.cnp_proportions[element] * fg.body_composition.cnp_fraction_of_dry
+        assert implied == pytest.approx(terms[f"{element}_dry"], rel=1e-12, abs=0.0)

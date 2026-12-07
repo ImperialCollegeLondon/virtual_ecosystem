@@ -516,20 +516,28 @@ def animal_data_for_cohorts_instance(fixture_core_components):
 
 @pytest.fixture
 def constants_instance():
-    """Fixture for an instance of animal constants.
+    """AnimalConstants with an identity body composition (wet_per_cnp = 1).
 
-    Body composition is set to the identity (f = 1, w = 0, so wet_per_cnp = 1) so
-    that mechanism tests can set mass_cnp and read the same value back from
-    mass_current. Tests of wet-mass behaviour build their own composition.
+    Legacy cohort tests treat mass_cnp and mass_current as the same quantity, so
+    each taxon gets water 0 and dry fractions summing to exactly 1. These are the
+    old toy proportions, so the fixture cohorts keep their previous stoichiometry.
     """
     from virtual_ecosystem.models.animal.animal_traits import TaxaType
     from virtual_ecosystem.models.animal.model_config import AnimalConstants
 
-    constants = AnimalConstants(density_scaling_method="madingley")
-    identity = {
-        taxa: {"cnp_fraction_of_dry": 1.0, "water_fraction": 0.0} for taxa in TaxaType
+    toy = {
+        TaxaType.MAMMAL: (0.5, 0.3, 0.2),
+        TaxaType.BIRD: (0.4, 0.3, 0.3),
+        TaxaType.INVERTEBRATE: (0.4, 0.2, 0.4),
+        TaxaType.AMPHIBIAN: (0.4, 0.2, 0.4),
+        TaxaType.REPTILE: (0.4, 0.2, 0.4),
     }
-    return constants.model_copy(update={"body_composition_terms": identity})
+    return AnimalConstants(
+        body_composition_terms={
+            taxa: {"C_dry": c, "N_dry": n, "P_dry": p, "water_fraction": 0.0}
+            for taxa, (c, n, p) in toy.items()
+        }
+    )
 
 
 @pytest.fixture
@@ -1425,10 +1433,16 @@ def wet_cohort_factory(constants_instance):
         update: dict = {"flow_to_reproductive_mass_threshold": 1.0}
 
         if composition is not None:
+            f, w = composition
             terms = dict(base.body_composition_terms)
+            # The (f, w) shorthand becomes elemental dry fractions with a fixed
+            # 0.8 : 0.16 : 0.04 split scaled to f. The wet tests read
+            # cohort.cnp_proportions, so the split itself doesn't affect them.
             terms[TaxaType(taxa)] = {
-                "cnp_fraction_of_dry": composition[0],
-                "water_fraction": composition[1],
+                "C_dry": 0.80 * f,
+                "N_dry": 0.16 * f,
+                "P_dry": 0.04 * f,
+                "water_fraction": w,
             }
             update["body_composition_terms"] = terms
 

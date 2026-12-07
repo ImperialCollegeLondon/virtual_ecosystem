@@ -5739,7 +5739,6 @@ class TestWetBodyMass:
 
         constants = AnimalConstants()
         terms = constants.body_composition_terms[TaxaType(taxa)]
-        f = terms["cnp_fraction_of_dry"]
         w = terms["water_fraction"]
 
         individuals = 2
@@ -5751,6 +5750,7 @@ class TestWetBodyMass:
             constants=constants,
         )
         wpc = cohort.wet_per_cnp
+        f = cohort.functional_group.body_composition.cnp_fraction_of_dry
 
         # The real values are non-trivial
         assert wpc > 1.0
@@ -5934,3 +5934,50 @@ class TestWetBodyMass:
             offspring_cnp, rel=1e-12
         )
         assert offspring_cnp == pytest.approx(6.0, rel=1e-12)
+
+
+def test_grow_on_plant_food_under_real_stoichiometry() -> None:
+    """Test a mammal grows far more on plant-like food than under the toy values.
+
+    Food C:N:P is 1 : 0.03 : 0.002 kg. Under the toy proportions (P = 0.2) P limits
+    growth to 0.002 / 0.2 = 0.01 kg CNP. Under the derived mammal proportions
+    (P = 3.0 / 57.8 = 0.0519) P still limits, but growth is 0.002 / 0.0519 =
+    0.0385 kg CNP, 0.2 / 0.0519 = 3.85 times more. Only the bounds are asserted.
+    """
+    from virtual_ecosystem.models.animal.animal_traits import TaxaType
+    from virtual_ecosystem.models.animal.model_config import AnimalConstants
+
+    real = AnimalConstants()
+    toy = real.model_copy(
+        update={
+            "body_composition_terms": real.body_composition_terms
+            | {
+                TaxaType.MAMMAL: {
+                    "C_dry": 0.5,
+                    "N_dry": 0.3,
+                    "P_dry": 0.2,
+                    "water_fraction": 0.65,
+                }
+            }
+        }
+    )
+    food = {"C": 1.0, "N": 0.03, "P": 0.002}
+
+    growth = {}
+    for label, constants in (("toy", toy), ("real", real)):
+        cohort = make_test_cohort(constants, "iteroparous", 1.0, individuals=1)
+        cnp_before = cohort.mass_cnp.total
+        waste = cohort.grow(dict(food))
+        growth[label] = cohort.mass_cnp.total - cnp_before
+
+        # P is the limiting element: it is used up and C and N are left over
+        assert waste["P"] == pytest.approx(0.0, abs=1e-12 * food["P"])
+        assert waste["C"] > 0.0 and waste["N"] > 0.0
+
+        # Conservation: growth plus waste equals intake
+        assert growth[label] + sum(waste.values()) == pytest.approx(
+            sum(food.values()), rel=1e-12, abs=0.0
+        )
+
+    assert 0.03 < growth["real"] < 0.05
+    assert 3.0 < growth["real"] / growth["toy"] < 5.0
