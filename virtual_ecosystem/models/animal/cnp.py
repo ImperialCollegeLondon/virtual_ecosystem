@@ -165,3 +165,77 @@ def find_microbial_stoichiometries(
         name: {"N": parameters.c_n_ratio, "P": parameters.c_p_ratio}
         for name, parameters in soil_microbes.items()
     }
+
+
+_DRY_SUM_TOLERANCE: float = 1e-12
+"""Absolute tolerance on C_dry + N_dry + P_dry exceeding 1, for float noise."""
+
+
+@dataclass(frozen=True)
+class BodyComposition:
+    """Fixed whole-body composition of a functional group.
+
+    This is the single source of truth for both body stoichiometry and the wet:CNP
+    mass conversion. ``cnp_fraction_of_dry`` and ``cnp_proportions`` are derived from
+    the elemental dry-mass fractions and are never set directly, so they cannot
+    disagree with each other.
+
+    C, N and P are the only components with explicit flows. Other dry mass (mostly
+    O and H) and water are held in fixed proportion to CNP mass: they appear when
+    the body grows and disappear when it loses mass.
+
+    Attributes:
+        C_dry: Carbon as a fraction of dry body mass [unitless].
+        N_dry: Nitrogen as a fraction of dry body mass [unitless].
+        P_dry: Phosphorus as a fraction of dry body mass [unitless].
+        water_fraction: Water as a fraction of wet body mass [unitless].
+    """
+
+    C_dry: float
+    N_dry: float
+    P_dry: float
+    water_fraction: float
+
+    def __post_init__(self) -> None:
+        """Validate the composition fractions.
+
+        Raises:
+            ValueError: If any elemental fraction is not in (0, 1), if their sum
+                exceeds 1, or if ``water_fraction`` is not in [0, 1).
+        """
+        for name in ("C_dry", "N_dry", "P_dry"):
+            value = getattr(self, name)
+            # Written as a negated range so that NaN also fails.
+            if not 0.0 < value < 1.0:
+                raise ValueError(f"{name} must be in (0, 1), got {value}.")
+        if not 0.0 <= self.water_fraction < 1.0:
+            raise ValueError(
+                f"water_fraction must be in [0, 1), got {self.water_fraction}."
+            )
+        if self.cnp_fraction_of_dry > 1.0 + _DRY_SUM_TOLERANCE:
+            raise ValueError(
+                "C_dry + N_dry + P_dry must not exceed 1, got "
+                f"{self.cnp_fraction_of_dry}."
+            )
+
+    @property
+    def cnp_fraction_of_dry(self) -> float:
+        """Fraction of dry mass made up of C, N and P [unitless]."""
+        return self.C_dry + self.N_dry + self.P_dry
+
+    @property
+    def cnp_proportions(self) -> dict[str, float]:
+        """C, N and P as fractions of CNP mass, summing to 1 [unitless].
+
+        Each element's share of CNP mass is its share of dry mass divided by the
+        CNP share of dry mass, so proportion x cnp_fraction_of_dry recovers the
+        input dry-mass fraction exactly.
+        """
+        f = self.cnp_fraction_of_dry
+        return {"C": self.C_dry / f, "N": self.N_dry / f, "P": self.P_dry / f}
+
+    @property
+    def wet_per_cnp(self) -> float:
+        """Wet mass per unit CNP mass [kg/kg]."""
+        # dry = cnp / f and wet = dry / (1 - w), so wet = cnp / (f * (1 - w)).
+        return 1.0 / (self.cnp_fraction_of_dry * (1.0 - self.water_fraction))

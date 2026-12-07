@@ -23,6 +23,7 @@ from virtual_ecosystem.models.animal.animal_traits import (
     TaxaType,
     VerticalOccupancy,
 )
+from virtual_ecosystem.models.animal.cnp import BodyComposition
 from virtual_ecosystem.models.animal.model_config import AnimalConstants
 
 
@@ -123,9 +124,14 @@ class FunctionalGroup:
             :attr:`reference_annual_mean_temp`."""
         self.broad_diet: DietType = self.diet.coarse_category()
         """The broad trophic category, herbivore, carnivore, omnivore."""
-        self.cnp_proportions = self.constants.cnp_proportion_terms[self.taxa]
-        """The proportions of carbon/nitrogen/phosphorus in the functional group,
-            example {"C": 0.8, "N": 0.15, "P": 0.05}."""
+        self.body_composition = BodyComposition(
+            **self.constants.body_composition_terms[self.taxa]
+        )
+        """Fixed whole-body composition of the functional group: elemental dry-mass
+            fractions and water content."""
+        self.cnp_proportions = self.body_composition.cnp_proportions
+        """The proportions of carbon/nitrogen/phosphorus in CNP mass, derived from
+            :attr:`body_composition`, e.g. {"C": 0.75, "N": 0.19, "P": 0.05}."""
         self.metabolic_rate_terms = self.constants.metabolic_rate_terms[
             self.metabolic_type
         ]
