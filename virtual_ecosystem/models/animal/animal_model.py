@@ -40,6 +40,7 @@ from numpy import (
     where,
     zeros,
 )
+from numpy.random import Generator, default_rng
 from numpy.typing import NDArray
 from xarray import DataArray
 
@@ -243,6 +244,9 @@ class AnimalModel(
 
         self.model_constants: AnimalConstants
         """Animal constants."""
+        self.rng: Generator
+        """Random number generator for cohort-level stochastic draws.
+        TODO: seed from configuration."""
         self.communities: dict[int, list[AnimalCohort]]
         """Animal communities with grid cell IDs and lists of AnimalCohorts."""
         self.active_cohorts: dict[uuid.UUID, AnimalCohort]
@@ -413,6 +417,8 @@ class AnimalModel(
         # are populated
         self.microbial_c_n_p_ratios = microbial_c_n_p_ratios
         self.soil_pools = self.populate_soil_pools()
+
+        self.rng = default_rng()  # set the rng
 
         self._initialize_communities(functional_groups)
         """Create the dictionary of animal communities and populate each community with
@@ -1493,6 +1499,16 @@ class AnimalModel(
             parent.functional_group.offspring_functional_group,
         )
 
+        # Madingley offspring inherit the parent's theta.
+        # Madingley offspring are always the parent's group; in VE they can differ
+        # (e.g. butterfly -> caterpillar), and then theta is drawn from the
+        # offspring group's distribution instead (no Madingley counterpart).
+        inherited_theta = (
+            parent.theta_opt
+            if offspring_functional_group.name == parent.functional_group.name
+            else None
+        )
+
         offspring = self.create_new_cohort(
             functional_group=offspring_functional_group,
             mass=offspring_functional_group.birth_mass,
@@ -1500,6 +1516,7 @@ class AnimalModel(
             individuals=number_offspring,
             centroid_key=parent.centroid_key,
             is_birth=True,
+            theta_opt=inherited_theta,
         )
 
         return offspring
@@ -1887,6 +1904,7 @@ class AnimalModel(
         individuals: int,
         centroid_key: int,
         is_birth: bool = False,
+        theta_opt: float | None = None,
     ) -> AnimalCohort:
         """Create a new AnimalCohort and register it in the model.
 
@@ -1897,6 +1915,7 @@ class AnimalModel(
             individuals: Number of individuals in the cohort.
             centroid_key: Grid cell for territorial location.
             is_birth: Whether the cohort is a new offspring (affects aquatic routing).
+            theta_opt: Optional optimal pred-prey bodymass ratio.
 
         Returns:
             A registered AnimalCohort.
@@ -1911,6 +1930,8 @@ class AnimalModel(
             grid=self.grid,
             constants=self.model_constants,
             core_constants=self.core_constants,
+            theta_opt=theta_opt,
+            rng=self.rng,
         )
 
         self.assign_prey_groups(cohort)

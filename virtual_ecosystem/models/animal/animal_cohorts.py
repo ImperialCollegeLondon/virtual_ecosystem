@@ -9,7 +9,7 @@ from math import ceil, exp, log, sqrt
 from typing import Literal, TypeVar, cast
 
 from numpy import mean, timedelta64
-from numpy.random import binomial
+from numpy.random import Generator, binomial, default_rng
 from numpy.typing import NDArray
 
 import virtual_ecosystem.models.animal.scaling_functions as sf
@@ -51,6 +51,8 @@ class AnimalCohort:
         grid: Grid,
         constants: AnimalConstants = AnimalConstants(),
         core_constants: CoreConstants = CoreConstants(),
+        theta_opt: float | None = None,
+        rng: Generator | None = None,
     ) -> None:
         if age < 0:
             raise ValueError("Age must be a positive number.")
@@ -60,6 +62,22 @@ class AnimalCohort:
         """Check if mass is a positive number."""
         self.functional_group = functional_group
         """The functional group of the animal cohort which holds constants."""
+        self.rng: Generator = rng if rng is not None else default_rng()
+        """Random number generator for this cohort's stochastic draws. Cohorts
+            created through AnimalModel share the model's generator."""
+        if theta_opt is None:
+            theta_opt = sf.theta_opt_i(
+                functional_group.theta_opt_min,
+                functional_group.theta_opt_mean,
+                functional_group.theta_opt_sd,
+                self.rng,
+            )
+        elif theta_opt <= 0:
+            raise ValueError(f"theta_opt must be positive, got {theta_opt}.")
+        self.theta_opt: float = theta_opt
+        """This cohort's optimal prey-predator body mass ratio [-]. Drawn once at
+            creation from the functional group's distribution and kept for life.
+            Offspring of the same group inherit it."""
         self.name = functional_group.name
         """The functional type name of the animal cohort."""
         self.age = age
@@ -995,22 +1013,6 @@ class AnimalCohort:
             / (resource.mass_current * 1000.0)  # kg -> g, matches k_i_k
         )
 
-    def calculate_theta_opt_i(self) -> float:
-        """Calculate the optimal predation param based on predator-prey mass ratio.
-
-        TODO: update name
-
-        Returns:
-            Float value of the optimal predation parameter for use in calculating the
-            probability of a predation event being successful.
-
-        """
-        return sf.theta_opt_i(
-            self.constants.theta_opt_min_f,
-            self.constants.theta_opt_f,
-            self.constants.sigma_opt_f,
-        )
-
     def _mass_bin(self, prey_mass: float, theta_opt: float) -> int:
         """Calculate the predator-specific mass bin index for a prey cohort.
 
@@ -1076,25 +1078,6 @@ class AnimalCohort:
             )
 
         return bin_densities
-
-    def calculate_predation_success_probability(self, M_target: float) -> float:
-        """Calculate the probability of a successful predation event.
-
-        Args:
-            M_target: the body mass of the animal cohort being targeted for predation.
-
-        Returns:
-            A float value of the probability that a predation event is successful.
-
-        """
-        M_i = self.mass_current
-        theta_opt_i = self.calculate_theta_opt_i()
-        return sf.w_bar_i_j(
-            M_i,
-            M_target,
-            theta_opt_i,
-            self.constants.sigma_opt_pred_prey,
-        )
 
     def calculate_predation_search_rate(self, w_bar: float) -> float:
         """Calculate the search rate of the predator.
@@ -1284,7 +1267,7 @@ class AnimalCohort:
 
         This is Madingley's delta_assimilation_mass_predation.
 
-        Pre-computes territory intersections, draws theta_opt once, and builds
+        Pre-computes territory intersections and builds
         the prey bin density dict.
 
         Ingested prey mass is split by ``conversion_efficiency`` into an assimilated
@@ -1320,7 +1303,7 @@ class AnimalCohort:
             return total_gain, total_unassimilated
 
         # Pre-compute once per encounter
-        theta_opt = self.calculate_theta_opt_i()
+        theta_opt = self.theta_opt
         intersection_areas = {
             id(prey): self.get_territory_intersection(prey)[1] for prey in animal_list
         }

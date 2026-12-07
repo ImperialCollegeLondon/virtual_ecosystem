@@ -486,27 +486,27 @@ def H_i_k(h_herb_0: float, M_ref: float, M_i_t: float, b_herb: float) -> float:
 
 
 def theta_opt_i(
-    theta_opt_min_f: float, theta_opt_f: float, sigma_opt_f: float
+    theta_opt_min_f: float,
+    theta_opt_f: float,
+    sigma_opt_f: float,
+    rng: np.random.Generator,
 ) -> float:
-    """Optimum predator-prey mass ratio.
+    """Draw a cohort's optimal prey-predator body mass ratio.
 
-    TODO: update name
-
-    Madingley
+    Madingley: theta = max(0.01, Normal(0.1, 0.02)), drawn once at cohort creation.
+    The three parameters come from the functional group, which defaults them to
+    Madingley's values.
 
     Args:
-        theta_opt_min_f: The minimum optimal prey-predator body mass ratio.
-        theta_opt_f: The mean optimal prey-predator body mass ratio, from which actual
-            cohort optima are drawn.
-        sigma_opt_f: The standard deviation of optimal predator-prey mass ratios among
-          cohorts.
+        theta_opt_min_f: Lower bound on theta [-].
+        theta_opt_f: Mean of the normal draw [-].
+        sigma_opt_f: Standard deviation of the normal draw [-].
+        rng: The random number generator to draw from.
 
     Returns:
-        A float measure of the optimum ratio.
-
+        The drawn theta [-].
     """
-
-    return max(theta_opt_min_f, np.random.normal(theta_opt_f, sigma_opt_f))
+    return max(theta_opt_min_f, float(rng.normal(theta_opt_f, sigma_opt_f)))
 
 
 def w_bar_i_j(

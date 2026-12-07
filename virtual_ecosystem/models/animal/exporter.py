@@ -374,6 +374,7 @@ class AnimalCohortDataExporter:
             "time_index": time_index,
             "cohort_id": str(cohort.id),
             "functional_group": fg.name,
+            "theta_opt": cohort.theta_opt,
             "development_type": str(fg.development_type),
             "diet_type": str(fg.diet),
             "reproductive_environment": str(fg.reproductive_environment),

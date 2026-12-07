@@ -776,6 +776,7 @@ def predator_cohort_instance(
         1,  # centroid
         animal_data_for_cohorts_instance.grid,  # grid
         constants_instance,
+        theta_opt=0.1,
     )
 
 
