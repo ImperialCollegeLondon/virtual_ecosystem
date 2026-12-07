@@ -2092,3 +2092,50 @@ def test_thermal_territory_on_hexagonal_grid() -> None:
     for i, cell in enumerate(result[1:], start=1):
         claimed = set(result[:i])
         assert claimed & set(grid.neighbours[cell].tolist())
+
+
+def test_theta_opt_i_madingley_distribution():
+    """Test that default parameters reproduce Madingley's theta distribution.
+
+    Madingley draws theta = max(0.01, Normal(0.1, 0.02)). With 10,000 draws the
+    standard error of the mean is about 0.0002, so rel=0.01 is about five standard
+    errors. Clipping at 0.01 sits 4.5 SD below the mean and barely shifts it.
+    """
+    import numpy as np
+
+    from virtual_ecosystem.models.animal.model_config import AnimalConstants
+    from virtual_ecosystem.models.animal.scaling_functions import theta_opt_i
+
+    constants = AnimalConstants()
+    rng = np.random.default_rng(42)
+
+    draws = np.array(
+        [
+            theta_opt_i(
+                constants.theta_opt_min_f,
+                constants.theta_opt_f,
+                constants.sigma_opt_f,
+                rng,
+            )
+            for _ in range(10_000)
+        ]
+    )
+
+    assert draws.mean() == pytest.approx(0.1, rel=0.01, abs=0.0)
+    assert draws.std() == pytest.approx(0.02, rel=0.03, abs=0.0)
+    assert draws.min() >= 0.01
+
+
+def test_theta_opt_i_reproducible_with_seed():
+    """Test that two generators with the same seed give identical theta draws."""
+    import numpy as np
+
+    from virtual_ecosystem.models.animal.scaling_functions import theta_opt_i
+
+    rng_a = np.random.default_rng(123)
+    rng_b = np.random.default_rng(123)
+
+    draws_a = [theta_opt_i(0.01, 0.1, 0.02, rng_a) for _ in range(20)]
+    draws_b = [theta_opt_i(0.01, 0.1, 0.02, rng_b) for _ in range(20)]
+
+    assert draws_a == draws_b

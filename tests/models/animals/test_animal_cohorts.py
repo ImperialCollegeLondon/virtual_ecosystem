@@ -5925,3 +5925,222 @@ def test_grow_on_plant_food_under_real_stoichiometry() -> None:
 
     assert 0.03 < growth["real"] < 0.05
     assert 3.0 < growth["real"] / growth["toy"] < 5.0
+
+
+class TestThetaOpt:
+    """Tests for the per-cohort optimal prey-predator mass ratio (theta).
+
+    Madingley draws theta once, when a cohort is created, and keeps it for the
+    cohort's life. These tests check the draw, its parameters and its persistence.
+    """
+
+    DRAW = "virtual_ecosystem.models.animal.animal_cohorts.sf.theta_opt_i"
+
+    def test_drawn_once_at_construction(
+        self,
+        mocker,
+        herbivore_functional_group_instance,
+        animal_data_for_cohorts_instance,
+        constants_instance,
+    ):
+        """Test theta is drawn once from the group's parameters and stored."""
+        from virtual_ecosystem.models.animal.animal_cohorts import AnimalCohort
+
+        mock_draw = mocker.patch(self.DRAW, return_value=0.123)
+        fg = herbivore_functional_group_instance
+
+        cohort = AnimalCohort(
+            fg, 1.0, 1, 10, 1, animal_data_for_cohorts_instance.grid, constants_instance
+        )
+
+        assert cohort.theta_opt == 0.123
+        mock_draw.assert_called_once_with(
+            fg.theta_opt_min, fg.theta_opt_mean, fg.theta_opt_sd, cohort.rng
+        )
+
+    def test_draw_uses_group_csv_values(
+        self,
+        mocker,
+        functional_group_list_instance,
+        animal_data_for_cohorts_instance,
+        constants_instance,
+    ):
+        """Test the draw uses a functional group's own CSV theta parameters."""
+        from virtual_ecosystem.models.animal.animal_cohorts import AnimalCohort
+        from virtual_ecosystem.models.animal.functional_group import (
+            get_functional_group_by_name,
+        )
+
+        mock_draw = mocker.patch(self.DRAW, return_value=5e-4)
+        fg = get_functional_group_by_name(
+            functional_group_list_instance, "insectivorous_lizard"
+        )
+
+        cohort = AnimalCohort(
+            fg,
+            0.02,
+            1,
+            10,
+            1,
+            animal_data_for_cohorts_instance.grid,
+            constants_instance,
+        )
+
+        args = mock_draw.call_args.args
+        assert args[:3] == pytest.approx((1e-5, 5e-4, 1e-4), rel=1e-12, abs=0.0)
+        assert args[3] is cohort.rng
+
+    def test_explicit_theta_is_not_drawn(
+        self,
+        mocker,
+        herbivore_functional_group_instance,
+        animal_data_for_cohorts_instance,
+        constants_instance,
+    ):
+        """Test that passing theta_opt stores it without drawing."""
+        from virtual_ecosystem.models.animal.animal_cohorts import AnimalCohort
+
+        mock_draw = mocker.patch(self.DRAW)
+
+        cohort = AnimalCohort(
+            herbivore_functional_group_instance,
+            1.0,
+            1,
+            10,
+            1,
+            animal_data_for_cohorts_instance.grid,
+            constants_instance,
+            theta_opt=0.05,
+        )
+
+        assert cohort.theta_opt == 0.05
+        mock_draw.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "theta_opt",
+        [pytest.param(0.0, id="zero"), pytest.param(-0.1, id="negative")],
+    )
+    def test_invalid_theta_raises(
+        self,
+        theta_opt,
+        herbivore_functional_group_instance,
+        animal_data_for_cohorts_instance,
+        constants_instance,
+    ):
+        """Test that a non-positive theta_opt raises (theta is logged in the kernel)."""
+        from virtual_ecosystem.models.animal.animal_cohorts import AnimalCohort
+
+        with pytest.raises(ValueError, match="theta_opt must be positive"):
+            AnimalCohort(
+                herbivore_functional_group_instance,
+                1.0,
+                1,
+                10,
+                1,
+                animal_data_for_cohorts_instance.grid,
+                constants_instance,
+                theta_opt=theta_opt,
+            )
+
+    def test_default_rng_is_generator(
+        self,
+        herbivore_functional_group_instance,
+        animal_data_for_cohorts_instance,
+        constants_instance,
+    ):
+        """Test a cohort built without an rng still gets a numpy Generator."""
+        from numpy.random import Generator
+
+        from virtual_ecosystem.models.animal.animal_cohorts import AnimalCohort
+
+        cohort = AnimalCohort(
+            herbivore_functional_group_instance,
+            1.0,
+            1,
+            10,
+            1,
+            animal_data_for_cohorts_instance.grid,
+            constants_instance,
+        )
+
+        assert isinstance(cohort.rng, Generator)
+
+    def test_given_rng_is_used(
+        self,
+        herbivore_functional_group_instance,
+        animal_data_for_cohorts_instance,
+        constants_instance,
+    ):
+        """Test a cohort stores the generator it is given and draws theta from it."""
+        from numpy.random import default_rng
+
+        from virtual_ecosystem.models.animal.animal_cohorts import AnimalCohort
+
+        def build(seed):
+            rng = default_rng(seed)
+            cohort = AnimalCohort(
+                herbivore_functional_group_instance,
+                1.0,
+                1,
+                10,
+                1,
+                animal_data_for_cohorts_instance.grid,
+                constants_instance,
+                rng=rng,
+            )
+            return cohort, rng
+
+        cohort_a, rng_a = build(7)
+        cohort_b, _ = build(7)
+
+        assert cohort_a.rng is rng_a
+        assert cohort_a.theta_opt == cohort_b.theta_opt
+
+    def test_theta_persists_across_predation_calls(
+        self,
+        mocker,
+        predator_functional_group_instance,
+        animal_data_for_cohorts_instance,
+        constants_instance,
+    ):
+        """Test theta is not redrawn and is passed unchanged on every predation call."""
+        from numpy.random import default_rng
+
+        from virtual_ecosystem.models.animal.animal_cohorts import AnimalCohort
+
+        predator = AnimalCohort(
+            predator_functional_group_instance,
+            10000.0,
+            1,
+            10,
+            1,
+            animal_data_for_cohorts_instance.grid,
+            constants_instance,
+            rng=default_rng(1),
+        )
+        theta_at_creation = predator.theta_opt
+
+        mock_draw = mocker.patch(self.DRAW, side_effect=AssertionError("redrawn"))
+        prey = mocker.MagicMock(spec=AnimalCohort)
+        prey.id = uuid.uuid4()
+        mocker.patch.object(
+            predator, "get_territory_intersection", return_value=(set(), 0.0)
+        )
+        mock_bins = mocker.patch.object(
+            predator, "_build_prey_bin_densities", return_value={}
+        )
+        mocker.patch.object(
+            predator,
+            "calculate_total_handling_time_for_predation",
+            return_value=0.0,
+        )
+
+        for _ in range(2):
+            predator.delta_mass_predation([prey], {}, 1.0)
+
+        mock_draw.assert_not_called()
+        assert [call.args[1] for call in mock_bins.call_args_list] == [
+            theta_at_creation,
+            theta_at_creation,
+        ]
+        assert predator.theta_opt == theta_at_creation

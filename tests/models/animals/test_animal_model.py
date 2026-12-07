@@ -3673,3 +3673,187 @@ def test_to_per_day(prepared_animal_model_instance):
     )
 
     assert np.allclose(rates, [0.714285714, 1.7857143, 7.0714286, 2.4785714])
+
+
+class TestThetaOptInheritance:
+    """Tests for how AnimalModel assigns theta to new cohorts.
+
+    Madingley offspring inherit the parent's theta (TReproductionBasic.cs) and
+    are always the parent's functional group. In VE offspring and metamorphosed
+    adults can belong to a different group, and then draw a fresh theta from it.
+    """
+
+    DRAW = "virtual_ecosystem.models.animal.animal_cohorts.sf.theta_opt_i"
+
+    @staticmethod
+    def _new_cohorts(model, before_ids):
+        """Return active or aquatic cohorts created since before_ids was taken."""
+        cohorts = {**model.active_cohorts, **model.aquatic_cohorts}
+        return [c for cid, c in cohorts.items() if cid not in before_ids]
+
+    @staticmethod
+    def _all_ids(model):
+        """Return the ids of all active and aquatic cohorts."""
+        return set(model.active_cohorts) | set(model.aquatic_cohorts)
+
+    def test_model_has_generator(self, animal_model_instance):
+        """Test the model owns a numpy Generator for cohort draws."""
+        from numpy.random import Generator
+
+        assert isinstance(animal_model_instance.rng, Generator)
+
+    def test_create_new_cohort_passes_theta_and_rng(
+        self, animal_model_instance, functional_group_list_instance
+    ):
+        """Test create_new_cohort stores a given theta and shares the model's rng."""
+        from virtual_ecosystem.models.animal.functional_group import (
+            get_functional_group_by_name,
+        )
+
+        fg = get_functional_group_by_name(
+            functional_group_list_instance, "carnivorous_mammal"
+        )
+        cohort = animal_model_instance.create_new_cohort(
+            functional_group=fg,
+            mass=fg.adult_mass,
+            age=0.0,
+            individuals=10,
+            centroid_key=0,
+            theta_opt=0.07,
+        )
+
+        assert cohort.theta_opt == 0.07
+        assert cohort.rng is animal_model_instance.rng
+
+    def test_create_new_cohort_draws_when_theta_not_given(
+        self, mocker, animal_model_instance, functional_group_list_instance
+    ):
+        """Test create_new_cohort draws theta from the model's rng if none given."""
+        from virtual_ecosystem.models.animal.functional_group import (
+            get_functional_group_by_name,
+        )
+
+        mock_draw = mocker.patch(self.DRAW, return_value=0.09)
+        fg = get_functional_group_by_name(
+            functional_group_list_instance, "carnivorous_mammal"
+        )
+
+        cohort = animal_model_instance.create_new_cohort(
+            functional_group=fg,
+            mass=fg.adult_mass,
+            age=0.0,
+            individuals=10,
+            centroid_key=0,
+        )
+
+        assert cohort.theta_opt == 0.09
+        assert mock_draw.call_args.args[3] is animal_model_instance.rng
+
+    def test_same_group_offspring_inherit_theta(
+        self, mocker, animal_model_instance, functional_group_list_instance
+    ):
+        """Test offspring of the parent's own group inherit its theta, undrawn."""
+        from virtual_ecosystem.models.animal.functional_group import (
+            get_functional_group_by_name,
+        )
+
+        fg = get_functional_group_by_name(
+            functional_group_list_instance, "carnivorous_mammal"
+        )
+        assert fg.offspring_functional_group == fg.name
+
+        parent = animal_model_instance.create_new_cohort(
+            functional_group=fg,
+            mass=fg.adult_mass,
+            age=100.0,
+            individuals=10,
+            centroid_key=0,
+            theta_opt=0.0731,
+        )
+        mock_draw = mocker.patch(self.DRAW, side_effect=AssertionError("drawn"))
+
+        offspring = animal_model_instance.create_offspring(parent, 5)
+
+        assert offspring.theta_opt == 0.0731
+        mock_draw.assert_not_called()
+
+    def test_different_group_offspring_draw_theta(
+        self, mocker, animal_model_instance, functional_group_list_instance
+    ):
+        """Test offspring of a different group draw theta from that group."""
+        from virtual_ecosystem.models.animal.functional_group import (
+            get_functional_group_by_name,
+        )
+
+        butterfly = get_functional_group_by_name(
+            functional_group_list_instance, "butterfly"
+        )
+        caterpillar = get_functional_group_by_name(
+            functional_group_list_instance, "caterpillar"
+        )
+        assert butterfly.offspring_functional_group == "caterpillar"
+
+        parent = animal_model_instance.create_new_cohort(
+            functional_group=butterfly,
+            mass=butterfly.adult_mass,
+            age=100.0,
+            individuals=10,
+            centroid_key=0,
+            theta_opt=0.0731,
+        )
+        mock_draw = mocker.patch(self.DRAW, return_value=0.2)
+
+        offspring = animal_model_instance.create_offspring(parent, 5)
+
+        assert offspring.functional_group.name == "caterpillar"
+        assert offspring.theta_opt == 0.2
+        mock_draw.assert_called_once_with(
+            caterpillar.theta_opt_min,
+            caterpillar.theta_opt_mean,
+            caterpillar.theta_opt_sd,
+            animal_model_instance.rng,
+        )
+
+    def test_metamorphose_draws_fresh_theta(
+        self, mocker, animal_model_instance, functional_group_list_instance
+    ):
+        """Test a metamorphosed adult draws theta from the adult group.
+
+        Madingley has no metamorphosis, so this has no counterpart there.
+        """
+        from virtual_ecosystem.models.animal.functional_group import (
+            get_functional_group_by_name,
+        )
+
+        caterpillar = get_functional_group_by_name(
+            functional_group_list_instance, "caterpillar"
+        )
+        butterfly = get_functional_group_by_name(
+            functional_group_list_instance, "butterfly"
+        )
+        assert caterpillar.offspring_functional_group == "butterfly"
+
+        larva = animal_model_instance.create_new_cohort(
+            functional_group=caterpillar,
+            mass=caterpillar.adult_mass,
+            age=10.0,
+            individuals=100,
+            centroid_key=0,
+            theta_opt=0.0731,
+        )
+        before_ids = self._all_ids(animal_model_instance)
+        mock_draw = mocker.patch(self.DRAW, return_value=0.2)
+
+        animal_model_instance.metamorphose(larva)
+
+        new = self._new_cohorts(animal_model_instance, before_ids)
+        assert len(new) == 1
+        adult = new[0]
+        assert adult.functional_group.name == "butterfly"
+        assert adult.theta_opt == 0.2
+        mock_draw.assert_called_once_with(
+            butterfly.theta_opt_min,
+            butterfly.theta_opt_mean,
+            butterfly.theta_opt_sd,
+            animal_model_instance.rng,
+        )
