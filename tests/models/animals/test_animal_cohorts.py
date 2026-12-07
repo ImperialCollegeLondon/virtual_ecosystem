@@ -1704,62 +1704,6 @@ class TestAnimalCohort:
             f"Rate mismatch for scenario {scenario_id}"
         )
 
-    def test_calculate_theta_opt_i(self, mocker, herbivore_cohort_instance):
-        """Test calculate_theta_opt_i."""
-        theta_opt_i_mock = mocker.patch(
-            "virtual_ecosystem.models.animal.scaling_functions.theta_opt_i",
-            return_value=0.5,  # Mocked return value to simulate `theta_opt_i` behavior
-        )
-        result = herbivore_cohort_instance.calculate_theta_opt_i()
-
-        # Assert the result matches the mocked return value
-        assert result == 0.5, (
-            "The result does not match the expected return value from sf.theta_opt_i"
-        )
-
-        # Assert sf.theta_opt_i was called with the correct parameters
-        theta_opt_i_mock.assert_called_once_with(
-            herbivore_cohort_instance.constants.theta_opt_min_f,
-            herbivore_cohort_instance.constants.theta_opt_f,
-            herbivore_cohort_instance.constants.sigma_opt_f,
-        )
-
-    def test_calculate_predation_success_probability(
-        self, mocker, herbivore_cohort_instance
-    ):
-        """Test successful predation probability calculation."""
-
-        target_mass = 50.0  # Example target mass
-
-        mock_theta_opt_i = mocker.patch(
-            "virtual_ecosystem.models.animal.animal_cohorts.AnimalCohort"
-            ".calculate_theta_opt_i",
-            return_value=0.7,
-        )
-
-        mock_w_bar = mocker.patch(
-            "virtual_ecosystem.models.animal.scaling_functions.w_bar_i_j",
-            return_value=0.6,
-        )
-
-        result = herbivore_cohort_instance.calculate_predation_success_probability(
-            target_mass
-        )
-
-        # Ensure calculate_theta_opt_i is called within the method
-        mock_theta_opt_i.assert_called_once()
-
-        # Verify that w_bar_i_j was called with the correct parameters
-        mock_w_bar.assert_called_once_with(
-            herbivore_cohort_instance.mass_current,
-            target_mass,
-            0.7,  # Expected theta_opt_i from mocked
-            herbivore_cohort_instance.constants.sigma_opt_pred_prey,
-        )
-
-        # Asserting the result matches the mocked return value
-        assert result == 0.6, "Expected predation success probability not returned."
-
     def test_calculate_predation_search_rate(self, mocker, herbivore_cohort_instance):
         """Test predation search rate calculation."""
 
@@ -2011,21 +1955,22 @@ class TestAnimalCohort:
             # N_i=10, k=4.0, H=1.0, N_target=10 → 10 * (4/(1+1)) * (1/10) = 2.0
             assert result == pytest.approx(2.0)
 
-    def test_F_i_j_individual_does_not_draw_theta_opt(
+    def test_F_i_j_individual_does_not_draw_theta(
         self,
         predator_cohort_instance,
         mocker,
     ):
-        """Test that calculate_theta_opt_i is never called.
+        """Test that F_i_j_individual never draws theta.
 
-        theta_opt is drawn once per encounter in delta_mass_predation and passed in.
+        theta is drawn once, when the cohort is created, and stored as
+        ``theta_opt``; predation only reads it.
         """
         target = mocker.Mock()
         target.mass_current = 50.0
         target.individuals = 10
 
-        mock_draw = mocker.patch.object(
-            predator_cohort_instance, "calculate_theta_opt_i"
+        mock_draw = mocker.patch(
+            "virtual_ecosystem.models.animal.animal_cohorts.sf.theta_opt_i"
         )
         mocker.patch.object(predator_cohort_instance, "_mass_bin", return_value=5)
         mocker.patch(
@@ -2257,9 +2202,6 @@ class TestAnimalCohort:
             0.5,
         )
         mocker.patch.object(
-            predator_cohort_instance, "calculate_theta_opt_i", return_value=0.1
-        )
-        mocker.patch.object(
             predator_cohort_instance,
             "get_territory_intersection",
             return_value=(set(), 5000.0),
@@ -2313,7 +2255,11 @@ class TestAnimalCohort:
         mocker,
         predator_cohort_instance,
     ):
-        """Test that theta_opt, intersection_areas, and bin_densities compute once."""
+        """Test the encounter set-up is computed once and theta is not redrawn.
+
+        Intersection areas are computed once per prey, bin densities and handling
+        time once per call, and both receive the cohort's stored theta_opt.
+        """
         from numpy import timedelta64
 
         from virtual_ecosystem.models.animal.animal_cohorts import AnimalCohort
@@ -2329,8 +2275,9 @@ class TestAnimalCohort:
 
         carcass_pools = {1: [mocker.MagicMock(spec=CarcassPool)]}
 
-        mock_theta = mocker.patch.object(
-            predator_cohort_instance, "calculate_theta_opt_i", return_value=0.1
+        predator_cohort_instance.theta_opt = 0.1
+        mock_draw = mocker.patch(
+            "virtual_ecosystem.models.animal.animal_cohorts.sf.theta_opt_i"
         )
         mock_intersection = mocker.patch.object(
             predator_cohort_instance,
@@ -2357,10 +2304,11 @@ class TestAnimalCohort:
             [prey_a, prey_b], carcass_pools, timedelta64(10, "D")
         )
 
-        mock_theta.assert_called_once()
+        mock_draw.assert_not_called()
         assert mock_intersection.call_count == 2
-        mock_bin_densities.assert_called_once()
+        mock_bin_densities.assert_called_once_with([prey_a, prey_b], 0.1)
         mock_handling.assert_called_once()
+        assert mock_handling.call_args.args[1] == 0.1
 
     def test_delta_mass_predation_skips_zero_intersection(
         self,
@@ -2381,9 +2329,6 @@ class TestAnimalCohort:
         prey = mocker.MagicMock(spec=AnimalCohort)
         prey.id = uuid.uuid4()
 
-        mocker.patch.object(
-            predator_cohort_instance, "calculate_theta_opt_i", return_value=0.1
-        )
         mocker.patch.object(
             predator_cohort_instance,
             "get_territory_intersection",
@@ -5836,7 +5781,6 @@ class TestWetBodyMass:
         )
 
         # Mock the encounter set-up so the predator requests exactly 32 kg wet
-        mocker.patch.object(predator, "calculate_theta_opt_i", return_value=0.1)
         mocker.patch.object(
             predator, "get_territory_intersection", return_value=(set(), 5000.0)
         )

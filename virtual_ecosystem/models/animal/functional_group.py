@@ -323,6 +323,7 @@ def import_functional_groups(
     ):
         if col not in fg_data:
             fg_data[col] = None
+
     # Build the functional group list - ignore mypy moaning about unpacking column
     # headers from pandas: they are all strings
     functional_group_list: list[FunctionalGroup] = [

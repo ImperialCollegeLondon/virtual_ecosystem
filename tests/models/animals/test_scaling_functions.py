@@ -647,17 +647,17 @@ def test_H_i_k(
 def test_theta_opt_i(
     mocker, theta_opt_min_f, theta_opt_f, sigma_opt_f, random_value, expected
 ):
-    """Testing the optimum predator-prey mass ratio calculation with randomness."""
-
-    import numpy as np
-
-    # Mock np.random.normal to return a controlled random value
-    mocker.patch.object(np.random, "normal", return_value=random_value)
-
+    """Test the theta draw is clipped at the minimum and uses the given generator."""
     from virtual_ecosystem.models.animal.scaling_functions import theta_opt_i
 
-    result = theta_opt_i(theta_opt_min_f, theta_opt_f, sigma_opt_f)
+    rng = mocker.Mock()
+    rng.normal.return_value = random_value
+
+    result = theta_opt_i(theta_opt_min_f, theta_opt_f, sigma_opt_f, rng)
+
     assert result == expected
+    assert type(result) is float
+    rng.normal.assert_called_once_with(theta_opt_f, sigma_opt_f)
 
 
 @pytest.mark.parametrize(
