@@ -1,6 +1,12 @@
 """Test module for functional_group.py."""
 
+from logging import WARNING
+
+import numpy as np
+import pandas as pd
 import pytest
+
+from tests.conftest import log_check
 
 
 class TestFunctionalGroup:
@@ -662,3 +668,251 @@ def test_implied_dry_fractions_recover_inputs(taxa: str, metabolic_type: str) ->
     for element in ("C", "N", "P"):
         implied = fg.cnp_proportions[element] * fg.body_composition.cnp_fraction_of_dry
         assert implied == pytest.approx(terms[f"{element}_dry"], rel=1e-12, abs=0.0)
+
+
+KERNEL_COLUMNS = (
+    "theta_opt_mean",
+    "theta_opt_sd",
+    "theta_opt_min",
+    "sigma_opt_pred_prey",
+)
+
+
+def _kernel_values(fg) -> tuple[float, float, float, float]:
+    """Return a functional group's four predation kernel parameters."""
+    return (
+        fg.theta_opt_mean,
+        fg.theta_opt_sd,
+        fg.theta_opt_min,
+        fg.sigma_opt_pred_prey,
+    )
+
+
+def _constant_values(constants) -> tuple[float, float, float, float]:
+    """Return the AnimalConstants values the four kernel parameters default to."""
+    return (
+        constants.theta_opt_f,
+        constants.sigma_opt_f,
+        constants.theta_opt_min_f,
+        constants.sigma_opt_pred_prey,
+    )
+
+
+@pytest.fixture
+def base_fg_kwargs() -> dict:
+    """Minimal valid keyword arguments for building a FunctionalGroup directly."""
+    return dict(
+        name="test_insectivore",
+        taxa="reptile",
+        diet="invertebrates",
+        metabolic_type="ectothermic",
+        reproductive_environment="terrestrial",
+        reproductive_type="iteroparous",
+        development_type="direct",
+        development_status="adult",
+        offspring_functional_group="test_insectivore",
+        excretion_type="uricotelic",
+        migration_type="none",
+        vertical_occupancy="ground",
+        birth_mass=0.002,
+        adult_mass=0.02,
+    )
+
+
+@pytest.fixture
+def non_default_constants():
+    """AnimalConstants with non-Madingley kernel values.
+
+    Using values that differ from the defaults shows the fallback reads the
+    constants object rather than hard-coded Madingley numbers.
+    """
+    from virtual_ecosystem.models.animal.model_config import AnimalConstants
+
+    return AnimalConstants(
+        theta_opt_f=0.2,
+        sigma_opt_f=0.03,
+        theta_opt_min_f=0.02,
+        sigma_opt_pred_prey=0.9,
+    )
+
+
+@pytest.mark.parametrize(
+    "value, default, expected",
+    [
+        pytest.param(1.5, 9.0, 1.5, id="valid_float"),
+        pytest.param(0.0, 9.0, 0.0, id="zero_is_set_not_missing"),
+        pytest.param(None, 9.0, 9.0, id="none_uses_default"),
+        pytest.param(float("nan"), 9.0, 9.0, id="nan_uses_default"),
+        pytest.param(np.float64(2.0), 9.0, 2.0, id="numpy_float"),
+        pytest.param(np.nan, 9.0, 9.0, id="numpy_nan_uses_default"),
+    ],
+)
+def test_float_or_default(value, default, expected):
+    """Test _float_or_default resolves missing values and returns a plain float."""
+    from virtual_ecosystem.models.animal.functional_group import _float_or_default
+
+    result = _float_or_default(value, default)
+
+    assert result == pytest.approx(expected, rel=1e-12, abs=0.0)
+    assert type(result) is float
+
+
+def test_predation_kernel_defaults_from_constants(
+    base_fg_kwargs, non_default_constants
+):
+    """Test that unset kernel parameters fall back to the AnimalConstants values."""
+    from virtual_ecosystem.models.animal.functional_group import FunctionalGroup
+
+    fg = FunctionalGroup(**base_fg_kwargs, constants=non_default_constants)
+
+    assert _kernel_values(fg) == pytest.approx(
+        _constant_values(non_default_constants), rel=1e-12, abs=0.0
+    )
+
+
+def test_predation_kernel_defaults_are_madingley(base_fg_kwargs):
+    """Test that with default constants, unset groups get Madingley's values."""
+    from virtual_ecosystem.models.animal.functional_group import FunctionalGroup
+
+    fg = FunctionalGroup(**base_fg_kwargs)
+
+    assert _kernel_values(fg) == pytest.approx(
+        (0.1, 0.02, 0.01, 0.7), rel=1e-12, abs=0.0
+    )
+
+
+def test_predation_kernel_explicit_kwargs_override_constants(
+    base_fg_kwargs, non_default_constants
+):
+    """Test that kernel parameters passed to the constructor win over constants."""
+    from virtual_ecosystem.models.animal.functional_group import FunctionalGroup
+
+    fg = FunctionalGroup(
+        **base_fg_kwargs,
+        theta_opt_mean=5e-4,
+        theta_opt_sd=1e-4,
+        theta_opt_min=1e-5,
+        sigma_opt_pred_prey=1.2,
+        constants=non_default_constants,
+    )
+
+    assert _kernel_values(fg) == pytest.approx(
+        (5e-4, 1e-4, 1e-5, 1.2), rel=1e-12, abs=0.0
+    )
+
+
+def test_predation_kernel_columns_absent(
+    shared_datadir, tmp_path, non_default_constants
+):
+    """Test that a CSV without the kernel columns gives every group the defaults."""
+    from virtual_ecosystem.models.animal.functional_group import (
+        import_functional_groups,
+    )
+
+    source = shared_datadir / "example_functional_group_import.csv"
+    stripped = tmp_path / "no_kernel_columns.csv"
+    pd.read_csv(source).drop(columns=list(KERNEL_COLUMNS)).to_csv(stripped, index=False)
+
+    fg_list = import_functional_groups(stripped, constants=non_default_constants)
+
+    expected = _constant_values(non_default_constants)
+    for fg in fg_list:
+        assert _kernel_values(fg) == pytest.approx(expected, rel=1e-12, abs=0.0), (
+            fg.name
+        )
+
+
+def test_predation_kernel_columns_none(shared_datadir, constants_instance):
+    """Test that a group with None in the kernel columns gets the defaults."""
+    from virtual_ecosystem.models.animal.functional_group import (
+        get_functional_group_by_name,
+        import_functional_groups,
+    )
+
+    file = shared_datadir / "example_functional_group_import.csv"
+    fg_list = import_functional_groups(file, constants=constants_instance)
+    fg = get_functional_group_by_name(fg_list, "carnivorous_mammal")
+
+    assert _kernel_values(fg) == pytest.approx(
+        _constant_values(constants_instance), rel=1e-12, abs=0.0
+    )
+
+
+def test_predation_kernel_loaded_from_csv(shared_datadir, constants_instance):
+    """Test kernel values load from CSV, with an unset column falling back.
+
+    insectivorous_lizard sets the three theta columns and leaves
+    sigma_opt_pred_prey as None, so it covers the mixed case too.
+    """
+    from virtual_ecosystem.models.animal.functional_group import (
+        get_functional_group_by_name,
+        import_functional_groups,
+    )
+
+    file = shared_datadir / "example_functional_group_import.csv"
+    fg_list = import_functional_groups(file, constants=constants_instance)
+    fg = get_functional_group_by_name(fg_list, "insectivorous_lizard")
+
+    assert _kernel_values(fg) == pytest.approx(
+        (5e-4, 1e-4, 1e-5, constants_instance.sigma_opt_pred_prey),
+        rel=1e-12,
+        abs=0.0,
+    )
+    assert all(type(value) is float for value in _kernel_values(fg))
+
+
+@pytest.mark.parametrize(
+    "overrides, match",
+    [
+        pytest.param({"sigma_opt_pred_prey": 0.0}, "sigma_opt_pred_prey", id="sigma_0"),
+        pytest.param(
+            {"sigma_opt_pred_prey": -0.7}, "sigma_opt_pred_prey", id="sigma_negative"
+        ),
+        pytest.param({"theta_opt_min": 0.0}, "theta_opt_min", id="theta_min_0"),
+        pytest.param({"theta_opt_min": -0.01}, "theta_opt_min", id="theta_min_neg"),
+        pytest.param({"theta_opt_sd": -0.02}, "theta_opt_sd", id="theta_sd_neg"),
+    ],
+)
+def test_predation_kernel_invalid_values_raise(base_fg_kwargs, overrides, match):
+    """Test that invalid kernel parameters raise at construction."""
+    from virtual_ecosystem.models.animal.functional_group import FunctionalGroup
+
+    with pytest.raises(ValueError, match=match):
+        FunctionalGroup(**base_fg_kwargs, **overrides)
+
+
+def test_predation_kernel_zero_sd_is_valid(base_fg_kwargs):
+    """Test that a zero theta SD is allowed (every cohort gets the mean)."""
+    from virtual_ecosystem.models.animal.functional_group import FunctionalGroup
+
+    fg = FunctionalGroup(**base_fg_kwargs, theta_opt_sd=0.0)
+
+    assert fg.theta_opt_sd == 0.0
+
+
+def test_predation_kernel_mean_below_min_warns(base_fg_kwargs, caplog):
+    """Test the warning when theta_opt_mean is below the (default) theta_opt_min.
+
+    This is the trap in the insectivory case: setting only theta_opt_mean=5e-4
+    leaves theta_opt_min at 0.01, so every draw would clip to 0.01.
+    """
+    from virtual_ecosystem.models.animal.functional_group import FunctionalGroup
+
+    FunctionalGroup(**base_fg_kwargs, theta_opt_mean=5e-4)
+
+    log_check(
+        caplog,
+        expected_log=((WARNING, "test_insectivore: theta_opt_mean (0.0005) is below"),),
+        match_message_start=True,
+    )
+
+
+def test_predation_kernel_mean_above_min_does_not_warn(base_fg_kwargs, caplog):
+    """Test that no warning is logged when theta_opt_mean is at least theta_opt_min."""
+    from virtual_ecosystem.models.animal.functional_group import FunctionalGroup
+
+    FunctionalGroup(
+        **base_fg_kwargs, theta_opt_mean=5e-4, theta_opt_min=1e-5, theta_opt_sd=1e-4
+    )
+
+    assert not [r for r in caplog.records if r.levelno >= WARNING]

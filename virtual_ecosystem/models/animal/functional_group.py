@@ -60,6 +60,10 @@ class FunctionalGroup:
         t_opt: float | None = None,
         t_max_crit: float | None = None,
         t_min_crit: float | None = None,
+        theta_opt_mean: float | None = None,
+        theta_opt_sd: float | None = None,
+        theta_opt_min: float | None = None,
+        sigma_opt_pred_prey: float | None = None,
         constants: AnimalConstants = AnimalConstants(),
     ) -> None:
         """The constructor for the FunctionalGroup class.
@@ -110,6 +114,41 @@ class FunctionalGroup:
         """Optional lower critical temperature for ectotherms [°C]."""
         self.constants = constants
         """Animal constants."""
+        self.theta_opt_mean = _float_or_default(theta_opt_mean, constants.theta_opt_f)
+        """Mean of the normal distribution from which each cohort's optimal
+            prey-predator body mass ratio (theta) is drawn at creation [-]. Defaults
+            to Madingley's terrestrial value (``AnimalConstants.theta_opt_f``).
+            Per-group values are a VE extension: Madingley gives every terrestrial
+            cohort a theta around 0.1, which rules out insectivory by small
+            vertebrates."""
+        self.theta_opt_sd = _float_or_default(theta_opt_sd, constants.sigma_opt_f)
+        """Standard deviation of the theta draw [-]. Defaults to
+            ``AnimalConstants.sigma_opt_f``. Not to be confused with
+            :attr:`sigma_opt_pred_prey`, the width of the feeding kernel."""
+        self.theta_opt_min = _float_or_default(theta_opt_min, constants.theta_opt_min_f)
+        """Lower bound applied to the theta draw, theta = max(theta_opt_min, draw) [-].
+            Defaults to ``AnimalConstants.theta_opt_min_f`` (0.01), so a group with a
+            mean below 0.01 must also set this column."""
+        self.sigma_opt_pred_prey = _float_or_default(
+            sigma_opt_pred_prey, constants.sigma_opt_pred_prey
+        )
+        """Width of the predator's feeding kernel in log body-mass ratio [-]. Used
+            for both the prey mass-bin width and the capture-success term w_bar.
+            Defaults to ``AnimalConstants.sigma_opt_pred_prey``."""
+        if self.sigma_opt_pred_prey <= 0:
+            raise ValueError(f"{name}: sigma_opt_pred_prey must be > 0.")
+        if self.theta_opt_min <= 0:
+            raise ValueError(f"{name}: theta_opt_min must be > 0 (theta is logged).")
+        if self.theta_opt_sd < 0:
+            raise ValueError(f"{name}: theta_opt_sd must be >= 0.")
+        if self.theta_opt_mean < self.theta_opt_min:
+            LOGGER.warning(
+                "%s: theta_opt_mean (%g) is below theta_opt_min (%g); "
+                "every theta draw will be clipped to the minimum.",
+                name,
+                self.theta_opt_mean,
+                self.theta_opt_min,
+            )
         reference_mean, reference_sd = _resolve_reference_annual_climate(
             self.vertical_occupancy,
             self.constants.placeholder_annual_temp_terms,
@@ -272,11 +311,18 @@ def import_functional_groups(
     if "density_individuals_m2" not in fg_data:
         fg_data["density_individuals_m2"] = None
 
-    # Set thermal tolerance values if not provided
-    for col in ("t_opt", "t_max_crit", "t_min_crit"):
+    # Set optional columns to None if not provided; FunctionalGroup resolves defaults
+    for col in (
+        "t_opt",
+        "t_max_crit",
+        "t_min_crit",
+        "theta_opt_mean",
+        "theta_opt_sd",
+        "theta_opt_min",
+        "sigma_opt_pred_prey",
+    ):
         if col not in fg_data:
             fg_data[col] = None
-
     # Build the functional group list - ignore mypy moaning about unpacking column
     # headers from pandas: they are all strings
     functional_group_list: list[FunctionalGroup] = [
@@ -320,3 +366,17 @@ def _none_or_float(value: float | None) -> float | None:
     if value is None or (isinstance(value, float) and isnan(value)):
         return None
     return value
+
+
+def _float_or_default(value: float | None, default: float) -> float:
+    """Return value as a float, or default if value is None or NaN.
+
+    Args:
+        value: A float value or None, potentially NaN.
+        default: The value to use when ``value`` is missing.
+
+    Returns:
+        ``float(value)`` if set, otherwise ``default``.
+    """
+    resolved = _none_or_float(value)
+    return default if resolved is None else float(resolved)
