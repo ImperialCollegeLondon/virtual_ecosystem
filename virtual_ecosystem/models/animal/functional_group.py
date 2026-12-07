@@ -127,7 +127,7 @@ class FunctionalGroup:
         self.body_composition = BodyComposition(
             **self.constants.body_composition_terms[self.taxa]
         )
-        """Fixed whole-body composition of the functional group: elemental dry-mass
+        """Fixed whole body composition of the functional group, elemental dry-mass
             fractions and water content."""
         self.cnp_proportions = self.body_composition.cnp_proportions
         """The proportions of carbon/nitrogen/phosphorus in CNP mass, derived from

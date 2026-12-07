@@ -286,8 +286,7 @@ class AnimalConstants(Configuration):
     )
     """Whole-body elemental composition by taxon: C, N and P as fractions of dry
     mass and water as a fraction of wet mass. Body C:N:P proportions and the wet:CNP
-    mass conversion are both derived from this in
-    :class:`~virtual_ecosystem.models.animal.cnp.BodyComposition`."""
+    mass conversion are both derived from this in BodyComposition."""
 
     birth_mass_threshold: float = 1.5
     """Mass threshold for reproduction"""
