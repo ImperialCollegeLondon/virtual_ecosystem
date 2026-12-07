@@ -248,7 +248,7 @@ class AnimalConstants(Configuration):
         default_factory=lambda: {
             # Placeholder adult whole-body values. C_dry, N_dry and P_dry are fractions
             # of dry mass; water_fraction is water / wet mass. Body stoichiometry and
-            # the wet:CNP conversion are both derived from this table by
+            # the wet CNP conversion are both derived from this table by
             # BodyComposition, so there is no separate stoichiometry table to drift.
             # Vertebrate N and P from the non-fish vertebrate meta-analysis
             # (N ~10.5%, P ~1.9% of dry mass) unless noted.
@@ -284,7 +284,7 @@ class AnimalConstants(Configuration):
             },
         }
     )
-    """Whole-body elemental composition by taxon: C, N and P as fractions of dry
+    """Whole-body elemental composition by taxon, C, N and P as fractions of dry
     mass and water as a fraction of wet mass. Body C:N:P proportions and the wet:CNP
     mass conversion are both derived from this in BodyComposition."""
 
