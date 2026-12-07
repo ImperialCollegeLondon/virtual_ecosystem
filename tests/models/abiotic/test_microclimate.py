@@ -197,6 +197,7 @@ def test_generate_hourly_forcing(
         month=month,
         days=days,
         latitude=latitude,
+        soil_layer_index=fixture_core_components.layer_structure.index_topsoil_scalar,
         abiotic_constants=abiotic_constants,
     )
 
@@ -247,9 +248,15 @@ def test_generate_hourly_forcing(
             "downward_shortwave_radiation", time_index
         ).to_numpy(),
         shortwave_absorption_by_canopy=data["shortwave_absorption"].to_numpy(),
-        fraction_par_used=abiotic_constants.fraction_par_used_for_photosynthesis,
+        light_use_efficiency=data["light_use_efficiency"].to_numpy(),
+        photosynthetic_energy_content_of_carbon=(
+            abiotic_constants.photosynthetic_energy_content_of_carbon
+        ),
+        dsr_to_ppfd=abiotic_constants.dsr_to_ppfd,
         leaf_absorptance_non_par=abiotic_constants.leaf_absorptance_non_par,
         par_fraction=abiotic_constants.par_fraction_of_shortwave_radiation,
+        soil_layer_index=fixture_core_components.layer_structure.index_topsoil_scalar,
+        surface_albedo=abiotic_constants.surface_albedo,
     )
     np.testing.assert_allclose(
         monthly_mean_sw_abs,
@@ -723,6 +730,7 @@ def test_run_hour_step_orchestration(
         month=1,
         days=days,
         latitude=0,
+        soil_layer_index=layer_structure.index_topsoil_scalar,
         abiotic_constants=abiotic_constants,
     )
 

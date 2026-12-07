@@ -484,29 +484,6 @@ def dummy_litter_data(fixture_core_components):
         coords={"cell_id": data["cell_id"], "element": ["C", "N", "P"]},
     )
 
-    data["stem_turnover_cnp"] = DataArray(
-        data=np.stack(
-            [
-                [607.5, 801.9, 510.3, 267.3],
-                [10.00823, 13.84974, 6.98085, 4.85118],
-                [0.70928196, 1.187296, 0.546828, 0.3007426],
-            ],
-            axis=1,
-        ),
-        coords={"cell_id": data["cell_id"], "element": ["C", "N", "P"]},
-    )
-
-    data["root_turnover_cnp"] = DataArray(
-        data=np.stack(
-            [
-                [218.7, 170.1, 2.43, 201.69],
-                [7.2178, 3.73026, 0.05612, 5.43639],
-                [0.333029, 0.377497, 0.0055568, 0.5423232],
-            ],
-            axis=1,
-        ),
-        coords={"cell_id": data["cell_id"], "element": ["C", "N", "P"]},
-    )
     data["subcanopy_vegetation_litter_cnp"] = DataArray(
         data=np.stack(
             [
@@ -530,8 +507,8 @@ def dummy_litter_data(fixture_core_components):
         coords={"cell_id": data["cell_id"], "element": ["C", "N", "P"]},
     )
 
-    # Split the foliage turnover 80/20 between two PFTs to give the expected
-    # dimensionality
+    # Split the foliage, root and stem turnover 80/20 between two PFTs to give the
+    # expected dimensionality
     total_foliage_turnover_cnp = np.stack(
         [
             [218.7, 2.43, 170.1, 230.85],
@@ -544,6 +521,45 @@ def dummy_litter_data(fixture_core_components):
     data["foliage_turnover_cnp"] = DataArray(
         data=np.stack(
             [total_foliage_turnover_cnp * 0.8, total_foliage_turnover_cnp * 0.2], axis=1
+        ),
+        coords={
+            "cell_id": data["cell_id"],
+            "pft": ["broadleaf", "shrub"],
+            "element": ["C", "N", "P"],
+        },
+    )
+
+    total_root_turnover_cnp = np.stack(
+        [
+            [218.7, 170.1, 2.43, 201.69],
+            [7.2178, 3.73026, 0.05612, 5.43639],
+            [0.333029, 0.377497, 0.0055568, 0.5423232],
+        ],
+        axis=1,
+    )
+
+    data["root_turnover_cnp"] = DataArray(
+        data=np.stack(
+            [total_root_turnover_cnp * 0.8, total_root_turnover_cnp * 0.2], axis=1
+        ),
+        coords={
+            "cell_id": data["cell_id"],
+            "pft": ["broadleaf", "shrub"],
+            "element": ["C", "N", "P"],
+        },
+    )
+
+    total_stem_turnover_cnp = np.stack(
+        [
+            [607.5, 801.9, 510.3, 267.3],
+            [10.00823, 13.84974, 6.98085, 4.85118],
+            [0.70928196, 1.187296, 0.546828, 0.3007426],
+        ],
+        axis=1,
+    )
+    data["stem_turnover_cnp"] = DataArray(
+        data=np.stack(
+            [total_stem_turnover_cnp * 0.8, total_stem_turnover_cnp * 0.2], axis=1
         ),
         coords={
             "cell_id": data["cell_id"],
@@ -942,6 +958,12 @@ def dummy_climate_data(fixture_core_components):
             [30.0, 15.0, 8.0],
             [0.0, 0.0, 0.0],
         ],
+        "light_use_efficiency": [
+            [0.5, 0.5, 0.5],
+            [0.5, 0.5, 0.5],
+            [0.5, 0.5, 0.5],
+            [0.5, 0.5, 0.5],
+        ],
     }
     canopy_surface_values = {
         "leaf_area_index": [0.07, 0.08, 0.09, 0.10],
@@ -950,6 +972,7 @@ def dummy_climate_data(fixture_core_components):
         "stomatal_conductance": [6.0, 5.0, 4.0, 2.5],
         "condensation": [1.2, 0.9, 0.6, 0.3],
         "transpiration": [20.0, 14.0, 8.0, 3.0],
+        "light_use_efficiency": [0.5, 0.5, 0.5, 0.5],
     }
     for var, profiles in canopy_profiles.items():
         set_canopy_surface_variable(var, profiles, canopy_surface_values[var])
@@ -1009,6 +1032,7 @@ def fixture_abiotic_indices(
     return SimpleNamespace(
         above=layer_structure.index_above,
         canopy=layer_structure.index_filled_canopy,
+        canopy_all=layer_structure.index_canopy,
         surface=layer_structure.index_surface_scalar,
         atm=layer_structure.index_filled_atmosphere,
         flux=layer_structure.index_flux_layers,
@@ -1512,6 +1536,13 @@ def dummy_cold_climate_data(fixture_core_components):
             [0.05, 0.02, 0.01],
             [0.00, 0.00, 0.00],
         ],
+        # Light use efficiency same as in dummy climate data
+        "light_use_efficiency": [
+            [0.5, 0.5, 0.5],
+            [0.5, 0.5, 0.5],
+            [0.5, 0.5, 0.5],
+            [0.5, 0.5, 0.5],
+        ],
     }
     canopy_surface_values = {
         # Surface LAI — low ground cover under snow
@@ -1522,6 +1553,7 @@ def dummy_cold_climate_data(fixture_core_components):
         "stomatal_conductance": [0.2, 0.2, 0.1, 0.1],
         "condensation": [0.03, 0.02, 0.02, 0.01],
         "transpiration": [0.5, 0.4, 0.3, 0.1],
+        "light_use_efficiency": [0.5, 0.5, 0.5, 0.5],
     }
     for var, profiles in canopy_profiles.items():
         set_canopy_surface_variable(var, profiles, canopy_surface_values[var])

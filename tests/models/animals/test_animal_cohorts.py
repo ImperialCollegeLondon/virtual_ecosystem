@@ -85,6 +85,56 @@ def prey_cohort_instance(
     )
 
 
+def make_test_cohort(
+    constants, reproductive_type: str, mass: float, individuals: int = 2
+):
+    """Build a cohort with adult mass 10 kg on a 3x3 grid, for allocation tests.
+
+    Args:
+        constants: An AnimalConstants instance.
+        reproductive_type: The functional group's reproductive type.
+        mass: Per-individual body mass [kg].
+        individuals: Number of individuals.
+
+    Returns:
+        The AnimalCohort.
+    """
+    from virtual_ecosystem.core.grid import Grid
+    from virtual_ecosystem.models.animal.animal_cohorts import AnimalCohort
+    from virtual_ecosystem.models.animal.functional_group import FunctionalGroup
+
+    grid = Grid(grid_type="square", cell_nx=3, cell_ny=3)
+    grid.set_closest_neighbours()
+
+    group = FunctionalGroup(
+        name="test",
+        taxa="mammal",
+        diet="herbivore",
+        metabolic_type="endothermic",
+        reproductive_environment="terrestrial",
+        reproductive_type=reproductive_type,
+        development_type="direct",
+        development_status="adult",
+        offspring_functional_group="test",
+        excretion_type="ureotelic",
+        migration_type="none",
+        vertical_occupancy="ground",
+        birth_mass=1.0,
+        adult_mass=10.0,
+        constants=constants,
+    )
+
+    return AnimalCohort(
+        functional_group=group,
+        mass=mass,
+        age=100.0,
+        individuals=individuals,
+        centroid_key=0,
+        grid=grid,
+        constants=constants,
+    )
+
+
 @pytest.mark.usefixtures("mocker")
 class TestAnimalCohort:
     """Test AnimalCohort class."""
@@ -269,6 +319,63 @@ class TestAnimalCohort:
             # Waste is the cohort-total loss of each element, in body proportions
             assert waste[element] == pytest.approx(
                 expected_loss * proportion * cohort.individuals, rel=1e-12, abs=0.0
+            )
+
+    @pytest.mark.parametrize(
+        "rate_per_day, expected_final_mass",
+        [
+            pytest.param(1.0, 14.0, id="rate_from_start_mass"),
+            pytest.param(20.0, 0.0, id="cap_is_current_mass"),
+        ],
+    )
+    def test_metabolize_rate_mass(
+        self,
+        mocker,
+        herbivore_cohort_instance,
+        rate_per_day: float,
+        expected_final_mass: float,
+    ) -> None:
+        """Test that rate_mass sets the rate mass but not the cap.
+
+        The body holds 15 kg after growth and the start-of-step mass is 10 kg. The
+        rate must be calculated from 10 kg. The cap must be the 15 kg actually
+        present: a 20 kg potential loss removes the whole body, not just 10 kg.
+
+        Args:
+            mocker: pytest-mock fixture.
+            herbivore_cohort_instance: Cohort fixture.
+            rate_per_day: Mocked per-individual metabolic rate [kg/day].
+            expected_final_mass: Expected per-individual body mass after [kg].
+        """
+        from virtual_ecosystem.models.animal.cnp import CNP
+
+        cohort = herbivore_cohort_instance
+        cohort.mass_cnp = CNP(
+            **{e: 15.0 * p for e, p in cohort.cnp_proportions.items()}
+        )
+        mock_rate = mocker.patch(
+            "virtual_ecosystem.models.animal.scaling_functions.metabolic_rate",
+            return_value=rate_per_day,
+        )
+
+        cohort.metabolize(25.0, timedelta64(1, "D"), rate_mass=10.0)
+
+        assert mock_rate.call_args.kwargs["mass"] == 10.0
+        assert cohort.mass_current == pytest.approx(
+            expected_final_mass, abs=1e-12 * 15.0
+        )
+
+    def test_metabolize_negative_rate_mass(
+        self, mocker, herbivore_cohort_instance
+    ) -> None:
+        """Test that a negative rate_mass is rejected."""
+        mocker.patch(
+            "virtual_ecosystem.models.animal.scaling_functions.metabolic_rate",
+            return_value=1.0,
+        )
+        with pytest.raises(ValueError, match="rate_mass cannot be negative"):
+            herbivore_cohort_instance.metabolize(
+                25.0, timedelta64(1, "D"), rate_mass=-1.0
             )
 
     @pytest.mark.parametrize(
@@ -1220,163 +1327,187 @@ class TestAnimalCohort:
             )
 
     @pytest.mark.parametrize(
-        "reproductive_type, threshold, initial_mass, growth_per_individual,"
-        "expected_body, expected_repro, expect_mature",
+        "reproductive_type, initial_mass, growth_per_individual, expected_body",
         [
-            pytest.param(
-                "iteroparous",
-                1.0,
-                4.0,
-                3.0,
-                7.0,
-                0.0,
-                False,
-                id="below_ceiling_all_to_body",
-            ),
-            pytest.param(
-                "iteroparous",
-                1.0,
-                8.0,
-                3.0,
-                10.0,
-                1.0,
-                True,
-                id="straddles_ceiling",
-            ),
-            pytest.param(
-                "iteroparous",
-                1.0,
-                10.0,
-                3.0,
-                10.0,
-                3.0,
-                True,
-                id="at_ceiling_all_to_repro",
-            ),
-            pytest.param(
-                "iteroparous",
-                1.0,
-                12.0,
-                3.0,
-                12.0,
-                3.0,
-                True,
-                id="above_ceiling_all_to_repro",
-            ),
-            pytest.param(
-                "iteroparous",
-                1.2,
-                8.0,
-                6.0,
-                12.0,
-                2.0,
-                True,
-                id="raised_threshold",
-            ),
-            pytest.param(
-                "nonreproductive",
-                1.0,
-                8.0,
-                3.0,
-                11.0,
-                0.0,
-                False,
-                id="nonreproductive_keeps_all_growth",
-            ),
-            pytest.param(
-                "iteroparous",
-                1.0,
-                8.0,
-                0.0,
-                8.0,
-                0.0,
-                False,
-                id="no_growth",
-            ),
+            pytest.param("iteroparous", 4.0, 3.0, 7.0, id="below_ceiling"),
+            pytest.param("iteroparous", 8.0, 3.0, 11.0, id="crosses_ceiling"),
+            pytest.param("iteroparous", 12.0, 3.0, 15.0, id="above_ceiling"),
+            pytest.param("nonreproductive", 8.0, 3.0, 11.0, id="nonreproductive"),
+            pytest.param("iteroparous", 8.0, 0.0, 8.0, id="no_growth"),
         ],
     )
-    def test_grow_allocates_to_reproductive_mass(
+    def test_grow_adds_all_growth_to_body(
         self,
         constants_instance,
-        reproductive_type,
-        threshold,
-        initial_mass,
-        growth_per_individual,
-        expected_body,
-        expected_repro,
-        expect_mature,
-    ):
-        """Test that growth beyond the allocation ceiling goes to reproductive mass.
+        reproductive_type: str,
+        initial_mass: float,
+        growth_per_individual: float,
+        expected_body: float,
+    ) -> None:
+        """Test that grow adds all growth to the body, whatever the ceiling."""
 
-        Adult mass is 10 kg and the cohort has two individuals. Intake is supplied in
-        body proportions so there is no stoichiometric waste. Expected per-individual
-        body and reproductive masses are literals from Madingley eq. 8. Reproductive
-        mass must be stored at body stoichiometry, and intake must be fully accounted
-        for by body growth, reproductive mass and waste.
-        """
-        from virtual_ecosystem.core.grid import Grid
-        from virtual_ecosystem.models.animal.animal_cohorts import AnimalCohort
-        from virtual_ecosystem.models.animal.functional_group import FunctionalGroup
-
-        individuals = 2
-        constants = constants_instance.model_copy(
-            update={"flow_to_reproductive_mass_threshold": threshold}
-        )
-
-        grid = Grid(grid_type="square", cell_nx=3, cell_ny=3)
-        grid.set_closest_neighbours()
-
-        group = FunctionalGroup(
-            name="test",
-            taxa="mammal",
-            diet="herbivore",
-            metabolic_type="endothermic",
-            reproductive_environment="terrestrial",
-            reproductive_type=reproductive_type,
-            development_type="direct",
-            development_status="adult",
-            offspring_functional_group="test",
-            excretion_type="ureotelic",
-            migration_type="none",
-            vertical_occupancy="ground",
-            birth_mass=1.0,
-            adult_mass=10.0,
-            constants=constants,
-        )
-
-        cohort = AnimalCohort(
-            functional_group=group,
-            mass=initial_mass,
-            age=100.0,
-            individuals=individuals,
-            centroid_key=0,
-            grid=grid,
-            constants=constants,
-        )
-
+        cohort = make_test_cohort(constants_instance, reproductive_type, initial_mass)
         intake = {
-            e: growth_per_individual * individuals * p
+            e: growth_per_individual * cohort.individuals * p
             for e, p in cohort.cnp_proportions.items()
         }
 
         waste = cohort.grow(intake)
 
-        assert cohort.mass_current == pytest.approx(expected_body)
-        assert cohort.reproductive_mass == pytest.approx(expected_repro)
+        assert cohort.mass_current == pytest.approx(expected_body, rel=1e-12, abs=0.0)
+        assert cohort.reproductive_mass == 0.0
+        assert cohort.is_mature is False
+
+        for element, proportion in cohort.cnp_proportions.items():
+            assert cohort.mass_cnp[element] == pytest.approx(
+                expected_body * proportion, rel=1e-12, abs=0.0
+            )
+            assert waste[element] == pytest.approx(0.0, abs=1e-12 * initial_mass)
+
+    @pytest.mark.parametrize(
+        "reproductive_type, threshold, initial_body, initial_repro, expected_body,"
+        "expected_repro, expect_mature",
+        [
+            pytest.param(
+                "iteroparous", 1.0, 7.0, 0.0, 7.0, 0.0, False, id="below_ceiling"
+            ),
+            pytest.param(
+                "iteroparous", 1.0, 10.0, 0.0, 10.0, 0.0, False, id="at_ceiling"
+            ),
+            pytest.param(
+                "iteroparous", 1.0, 13.0, 0.0, 10.0, 3.0, True, id="above_ceiling"
+            ),
+            pytest.param(
+                "iteroparous",
+                1.0,
+                13.0,
+                2.0,
+                10.0,
+                5.0,
+                True,
+                id="adds_to_existing_reproductive_mass",
+            ),
+            pytest.param(
+                "iteroparous", 1.2, 13.0, 0.0, 12.0, 1.0, True, id="raised_threshold"
+            ),
+            pytest.param(
+                "semelparous", 1.0, 13.0, 0.0, 10.0, 3.0, True, id="semelparous"
+            ),
+            pytest.param(
+                "nonreproductive",
+                1.0,
+                13.0,
+                0.0,
+                13.0,
+                0.0,
+                False,
+                id="nonreproductive_keeps_all",
+            ),
+        ],
+    )
+    def test_allocate_to_reproduction(
+        self,
+        constants_instance,
+        reproductive_type: str,
+        threshold: float,
+        initial_body: float,
+        initial_repro: float,
+        expected_body: float,
+        expected_repro: float,
+        expect_mature: bool,
+    ) -> None:
+        """Test that body mass above the ceiling moves to reproductive mass."""
+        from virtual_ecosystem.models.animal.cnp import CNP
+
+        constants = constants_instance.model_copy(
+            update={"flow_to_reproductive_mass_threshold": threshold}
+        )
+        cohort = make_test_cohort(constants, reproductive_type, initial_body)
+        proportions = cohort.cnp_proportions
+        cohort.reproductive_mass_cnp = CNP(
+            **{e: initial_repro * p for e, p in proportions.items()}
+        )
+
+        cohort.allocate_to_reproduction()
+
+        assert cohort.mass_current == pytest.approx(expected_body, rel=1e-12, abs=0.0)
+        assert cohort.reproductive_mass == pytest.approx(
+            expected_repro, rel=1e-12, abs=0.0
+        )
         assert cohort.is_mature is expect_mature
 
-        for e, p in cohort.cnp_proportions.items():
-            # Reproductive mass is stored at body stoichiometry
-            assert getattr(cohort.reproductive_mass_cnp, e) == pytest.approx(
-                expected_repro * p
+        for element, proportion in proportions.items():
+            # Both pools keep body stoichiometry
+            assert cohort.reproductive_mass_cnp[element] == pytest.approx(
+                expected_repro * proportion, rel=1e-12, abs=0.0
             )
-            # Intake is fully accounted for by body, reproductive mass and waste
-            gained = (
-                getattr(cohort.mass_cnp, e)
-                - initial_mass * p
-                + getattr(cohort.reproductive_mass_cnp, e)
-            ) * individuals
-            assert gained + waste[e] == pytest.approx(intake[e])
+            # Conservation: mass is moved between pools, never created or lost
+            assert cohort.mass_cnp[element] + cohort.reproductive_mass_cnp[
+                element
+            ] == pytest.approx(
+                (initial_body + initial_repro) * proportion, rel=1e-12, abs=0.0
+            )
+
+    @pytest.mark.parametrize(
+        "reproductive_type, initial_wet, expected_body_wet, expected_repro_wet,"
+        "expect_mature",
+        [
+            pytest.param("iteroparous", 56.0, 56.0, 0.0, False, id="below_ceiling"),
+            pytest.param("iteroparous", 80.0, 80.0, 0.0, False, id="at_ceiling"),
+            pytest.param("iteroparous", 88.0, 80.0, 8.0, True, id="above_ceiling"),
+            pytest.param("iteroparous", 104.0, 80.0, 24.0, True, id="far_above"),
+            pytest.param(
+                "nonreproductive", 88.0, 88.0, 0.0, False, id="nonreproductive"
+            ),
+        ],
+    )
+    def test_allocate_to_reproduction_in_wet_mass(
+        self,
+        wet_cohort_factory,
+        reproductive_type: str,
+        initial_wet: float,
+        expected_body_wet: float,
+        expected_repro_wet: float,
+        expect_mature: bool,
+    ) -> None:
+        """Test that wet mass above the ceiling moves to reproduction as CNP.
+
+        The ceiling is 80 kg wet and wet_per_cnp is 8. A body at 88 kg wet has 8 kg
+        wet above the ceiling, which is 1 kg of CNP: the body falls to 80 kg wet and
+        reproductive mass rises to 8 kg wet-equivalent. Moving the wet excess as if
+        it were CNP would remove 8 kg of CNP and leave the body at 24 kg wet. Body
+        plus reproductive CNP must be unchanged, and reproductive mass must be stored
+        at body stoichiometry.
+        """
+        cohort = wet_cohort_factory(
+            mass=initial_wet, reproductive_type=reproductive_type
+        )
+        assert (
+            cohort.constants.flow_to_reproductive_mass_threshold
+            * cohort.functional_group.adult_mass
+        ) == pytest.approx(80.0)
+
+        total_cnp_before = cohort.mass_cnp.total
+
+        cohort.allocate_to_reproduction()
+
+        assert cohort.mass_current == pytest.approx(expected_body_wet, rel=1e-12)
+        assert cohort.reproductive_mass == pytest.approx(
+            expected_repro_wet, rel=1e-12, abs=1e-12
+        )
+        assert cohort.is_mature is expect_mature
+
+        # CNP is moved, not created or lost
+        assert cohort.mass_cnp.total + cohort.reproductive_mass_cnp.total == (
+            pytest.approx(total_cnp_before, rel=1e-12)
+        )
+
+        # Reproductive mass is stored at body stoichiometry
+        repro_cnp = expected_repro_wet / cohort.wet_per_cnp
+        for element, proportion in cohort.cnp_proportions.items():
+            assert cohort.reproductive_mass_cnp[element] == pytest.approx(
+                repro_cnp * proportion, rel=1e-12, abs=1e-12
+            )
 
     def test_flag_maturity_records_first_maturity_only(self, herbivore_cohort_instance):
         """Test that maturity is recorded once, at the age it is first reached."""
@@ -5174,3 +5305,632 @@ class TestAnimalCohort:
             herbivore_cohort_instance.partition_metabolic_waste(
                 {"C": -1.0, "N": 0.0, "P": 0.0}
             )
+
+    @pytest.mark.parametrize(
+        "growth_per_individual, cost_per_individual, expected_body, expected_repro",
+        [
+            pytest.param(5.0, 2.0, 10.0, 3.0, id="surplus_beyond_ceiling"),
+            pytest.param(2.0, 2.0, 10.0, 0.0, id="growth_exactly_covers_cost"),
+            pytest.param(1.0, 2.0, 9.0, 0.0, id="growth_below_cost"),
+            pytest.param(0.0, 2.0, 8.0, 0.0, id="no_growth"),
+        ],
+    )
+    def test_reproductive_allocation_is_net_of_metabolism(
+        self,
+        mocker,
+        constants_instance,
+        growth_per_individual: float,
+        cost_per_individual: float,
+        expected_body: float,
+        expected_repro: float,
+    ) -> None:
+        """Test Madingley's ΔR = max(0, M + ΔAss - ΔMetab - M_ceiling).
+
+        A cohort at the 10 kg ceiling grows, metabolises a cost calculated from its
+        start-of-step mass, and then allocates. In the surplus case the old order
+        gave body 8 kg and reproductive mass 5 kg; the correct result is body at the
+        ceiling and reproductive mass equal to intake minus metabolism.
+
+        All intake must be accounted for by body change, reproductive mass and
+        metabolic waste (intake is in body proportions, so there is no
+        stoichiometric waste).
+
+        Args:
+            mocker: pytest-mock fixture.
+            constants_instance: AnimalConstants fixture.
+            growth_per_individual: Per-individual growth supplied [kg].
+            cost_per_individual: Per-individual metabolic cost over the step [kg].
+            expected_body: Expected per-individual body mass after [kg].
+            expected_repro: Expected per-individual reproductive mass after [kg].
+        """
+        constants = constants_instance.model_copy(
+            update={"flow_to_reproductive_mass_threshold": 1.0}
+        )
+        cohort = make_test_cohort(constants, "iteroparous", 10.0)
+        individuals = cohort.individuals
+        proportions = cohort.cnp_proportions
+        start_mass = cohort.mass_current
+
+        intake = {
+            e: growth_per_individual * individuals * p for e, p in proportions.items()
+        }
+        mocker.patch(
+            "virtual_ecosystem.models.animal.scaling_functions.metabolic_rate",
+            return_value=cost_per_individual,
+        )
+
+        cohort.grow(intake)
+        waste = cohort.metabolize(25.0, timedelta64(1, "D"), rate_mass=start_mass)
+        cohort.allocate_to_reproduction()
+
+        assert cohort.mass_current == pytest.approx(expected_body, rel=1e-12, abs=0.0)
+        assert cohort.reproductive_mass == pytest.approx(
+            expected_repro, abs=1e-12 * start_mass
+        )
+        assert cohort.is_mature is (expected_repro > 0.0)
+
+        # Conservation per element: intake = Δbody + Δrepro + metabolic waste
+        for element, proportion in proportions.items():
+            gained = (
+                cohort.mass_cnp[element]
+                - start_mass * proportion
+                + cohort.reproductive_mass_cnp[element]
+            ) * individuals
+            assert gained + waste[element] == pytest.approx(
+                intake[element], abs=1e-12 * start_mass * individuals
+            )
+
+    def test_reproductive_allocation_is_net_of_metabolism_in_wet_mass(
+        self, mocker, wet_cohort_factory
+    ) -> None:
+        """Test the foraging, metabolism, allocation sequence in wet mass.
+
+        Start at 72 kg wet (9 kg CNP), two individuals. Growth of 3 kg CNP each takes
+        the body to 96 kg wet. Metabolism is charged at the start-of-step mass of
+        72 kg: the mocked rate is 8 kg wet for one day, which is 1 kg of CNP, so the
+        body falls to 88 kg wet. Allocation then moves the 8 kg wet above the 80 kg
+        ceiling (1 kg CNP) to reproduction. Allocating before metabolism would have
+        moved 16 kg wet.
+        """
+        individuals = 2
+        cohort = wet_cohort_factory(mass=72.0, individuals=individuals)
+        cohort.start_of_step_mass = cohort.mass_current
+
+        intake = {e: 3.0 * individuals * p for e, p in cohort.cnp_proportions.items()}
+        cohort.grow(intake)
+        assert cohort.mass_current == pytest.approx(96.0, rel=1e-12)
+
+        mock_rate = mocker.patch(
+            "virtual_ecosystem.models.animal.scaling_functions.metabolic_rate",
+            return_value=8.0,
+        )
+        waste = cohort.metabolize(
+            25.0, timedelta64(1, "D"), rate_mass=cohort.start_of_step_mass
+        )
+
+        # Rate set by start-of-step wet mass, not the post-foraging mass
+        assert mock_rate.call_args.kwargs["mass"] == pytest.approx(72.0, rel=1e-12)
+        assert cohort.mass_current == pytest.approx(88.0, rel=1e-12)
+        assert sum(waste.values()) == pytest.approx(1.0 * individuals, rel=1e-12)
+
+        cohort.allocate_to_reproduction()
+
+        assert cohort.mass_current == pytest.approx(80.0, rel=1e-12)
+        assert cohort.reproductive_mass == pytest.approx(8.0, rel=1e-12)
+        assert cohort.reproductive_mass_cnp.total == pytest.approx(1.0, rel=1e-12)
+        assert cohort.is_mature is True
+
+
+class TestWetBodyMass:
+    """Tests for wet body mass under a non-trivial body composition."""
+
+    def test_initialisation_from_wet_mass(self, wet_cohort_factory) -> None:
+        """Test that a wet mass argument is split into CNP, other dry mass and water.
+
+        16 kg wet / 8 = 2 kg CNP; dry = 2 / 0.5 = 4 kg; other dry = 2 kg;
+        water = 16 - 4 = 12 kg.
+        """
+        cohort = wet_cohort_factory(mass=16.0)
+
+        assert cohort.wet_per_cnp == pytest.approx(8.0)
+        assert cohort.mass_cnp.total == pytest.approx(2.0)
+        for element, proportion in cohort.cnp_proportions.items():
+            assert cohort.mass_cnp[element] == pytest.approx(2.0 * proportion)
+
+        assert cohort.mass_current == pytest.approx(16.0)
+        assert cohort.dry_mass == pytest.approx(4.0)
+        assert cohort.other_dry_mass == pytest.approx(2.0)
+        assert cohort.water_mass == pytest.approx(12.0)
+        assert cohort.largest_mass_achieved == pytest.approx(16.0)
+
+        # The components add back up to wet mass and recover the input fractions
+        assert (
+            cohort.mass_cnp.total + cohort.other_dry_mass + cohort.water_mass
+        ) == pytest.approx(cohort.mass_current)
+        assert cohort.water_mass / cohort.mass_current == pytest.approx(0.75)
+        assert cohort.mass_cnp.total / cohort.dry_mass == pytest.approx(0.5)
+
+    def test_reproductive_mass_is_wet_equivalent(self, wet_cohort_factory) -> None:
+        """Test that 1.5 kg of reproductive CNP reports as 12 kg wet-equivalent."""
+        from virtual_ecosystem.models.animal.cnp import CNP
+
+        cohort = wet_cohort_factory(mass=16.0)
+        cohort.reproductive_mass_cnp = CNP(
+            **{e: 1.5 * p for e, p in cohort.cnp_proportions.items()}
+        )
+
+        assert cohort.reproductive_mass == pytest.approx(12.0)
+
+    @pytest.mark.parametrize(
+        "reproductive_type, initial_wet, growth_cnp, expected_body_wet",
+        [
+            pytest.param("iteroparous", 32.0, 3.0, 56.0, id="below_ceiling"),
+            pytest.param("iteroparous", 64.0, 3.0, 88.0, id="crosses_ceiling"),
+            pytest.param("iteroparous", 80.0, 3.0, 104.0, id="from_ceiling"),
+            pytest.param("nonreproductive", 64.0, 3.0, 88.0, id="nonreproductive"),
+            pytest.param("iteroparous", 64.0, 0.0, 64.0, id="no_growth"),
+        ],
+    )
+    def test_grow_in_wet_mass(
+        self,
+        wet_cohort_factory,
+        reproductive_type: str,
+        initial_wet: float,
+        growth_cnp: float,
+        expected_body_wet: float,
+    ) -> None:
+        """Test that CNP growth raises wet body mass by growth x 8, all to the body.
+
+        3 kg CNP per individual is 24 kg wet. ``grow`` no longer applies the
+        allocation ceiling, so the body passes 80 kg wet in the crossing cases and no
+        mass goes to reproduction, whatever the reproductive type. Allocation is
+        tested separately in ``test_allocate_to_reproduction_in_wet_mass``. Intake is
+        supplied in body proportions, so there is no stoichiometric waste, and CNP
+        must be conserved exactly.
+        """
+        individuals = 2
+        cohort = wet_cohort_factory(
+            mass=initial_wet,
+            individuals=individuals,
+            reproductive_type=reproductive_type,
+        )
+        initial_cnp = {e: cohort.mass_cnp[e] for e in ("C", "N", "P")}
+
+        intake = {
+            e: growth_cnp * individuals * p for e, p in cohort.cnp_proportions.items()
+        }
+
+        waste = cohort.grow(intake)
+
+        assert cohort.mass_current == pytest.approx(expected_body_wet, rel=1e-12)
+        assert cohort.reproductive_mass_cnp.total == 0.0
+        assert cohort.is_mature is False
+
+        # CNP is conserved: body gain + waste = intake
+        for element in ("C", "N", "P"):
+            gained = (cohort.mass_cnp[element] - initial_cnp[element]) * individuals
+            assert gained + waste[element] == pytest.approx(intake[element], rel=1e-12)
+
+    def test_metabolize_removes_cnp_share_of_wet_loss(
+        self, mocker, wet_cohort_factory
+    ) -> None:
+        """Test that a wet metabolic loss removes only its CNP share from the body.
+
+        Body 80 kg wet (10 kg CNP), rate 8 kg wet per day for 1 day: 8 kg wet is
+        lost, of which 1 kg is CNP. Final body is 72 kg wet (9 kg CNP). The returned
+        waste is the cohort-total CNP lost, 1 kg x p x 2 individuals. Without the
+        conversion, 8 kg of CNP would be removed and the body would fall to 16 kg wet.
+        """
+        cohort = wet_cohort_factory(mass=80.0, individuals=2)
+
+        mock_rate = mocker.patch(
+            "virtual_ecosystem.models.animal.scaling_functions.metabolic_rate",
+            return_value=8.0,
+        )
+
+        waste = cohort.metabolize(25.0, timedelta64(1, "D"))
+
+        # The rate is calculated on wet body mass
+        assert mock_rate.call_args.kwargs["mass"] == pytest.approx(80.0)
+
+        assert cohort.mass_current == pytest.approx(72.0)
+        assert cohort.mass_cnp.total == pytest.approx(9.0)
+        for element, proportion in cohort.cnp_proportions.items():
+            assert waste[element] == pytest.approx(1.0 * proportion * 2)
+
+    def test_metabolize_cap_returns_cnp_not_wet(
+        self, mocker, wet_cohort_factory
+    ) -> None:
+        """Test that a loss capped at the whole body returns its CNP only.
+
+        Body 80 kg wet (10 kg CNP) x 2 individuals: the cohort-total waste must be
+        20 kg of CNP, not 160 kg of wet mass.
+        """
+        cohort = wet_cohort_factory(mass=80.0, individuals=2)
+
+        mocker.patch(
+            "virtual_ecosystem.models.animal.scaling_functions.metabolic_rate",
+            return_value=1.0e6,
+        )
+
+        waste = cohort.metabolize(25.0, timedelta64(1, "D"))
+
+        assert sum(waste.values()) == pytest.approx(20.0, rel=1e-12)
+        for element in ("C", "N", "P"):
+            assert cohort.mass_cnp[element] >= 0.0
+            assert cohort.mass_cnp[element] == pytest.approx(0.0, abs=1e-12)
+
+    @pytest.mark.parametrize(
+        "threshold, expected",
+        [
+            pytest.param(0.8, True, id="below"),
+            pytest.param(0.75, False, id="equal"),
+            pytest.param(0.7, False, id="above"),
+        ],
+    )
+    def test_is_below_mass_threshold_compares_wet(
+        self, wet_cohort_factory, threshold: float, expected: bool
+    ) -> None:
+        """Test that the mass threshold compares wet body + reproductive mass.
+
+        5 kg body CNP (40 kg wet) and 2.5 kg reproductive CNP (20 kg wet) against an
+        80 kg wet adult gives a ratio of 0.75. A CNP-on-wet comparison would give
+        7.5 / 80 = 0.094 and report "below" for every case.
+        """
+        from virtual_ecosystem.models.animal.cnp import CNP
+
+        cohort = wet_cohort_factory(mass=40.0)
+        cohort.reproductive_mass_cnp = CNP(
+            **{e: 2.5 * p for e, p in cohort.cnp_proportions.items()}
+        )
+
+        assert cohort.is_below_mass_threshold(threshold) is expected
+
+    def test_die_individual_sends_cnp_only_to_carcasses(
+        self, wet_cohort_factory
+    ) -> None:
+        """Test that carcass pools receive the CNP of the dead, not their wet mass.
+
+        Three deaths at 16 kg wet (2 kg CNP) each must deposit 6 kg of CNP, while
+        48 kg of wet mass leaves the cohort.
+        """
+        from virtual_ecosystem.models.animal.cnp import CNP
+        from virtual_ecosystem.models.animal.decay import CarcassPool
+
+        cohort = wet_cohort_factory(mass=16.0, individuals=10)
+        pool = CarcassPool(
+            scavengeable_cnp=CNP(0.0, 0.0, 0.0), decomposed_cnp=CNP(0.0, 0.0, 0.0)
+        )
+
+        cohort.die_individual(3, [pool])
+
+        assert cohort.individuals == 7
+        deposited = pool.scavengeable_cnp.total + pool.decomposed_cnp.total
+        assert deposited == pytest.approx(6.0)
+
+    def test_get_eaten_conserves_cnp_under_wet_mass(
+        self, mocker, wet_cohort_factory
+    ) -> None:
+        """Test that predation on wet mass passes on and deposits CNP only.
+
+        Prey are 16 kg wet (2 kg CNP). A request of 32 kg wet kills two. With
+        mechanical efficiency 0.5 the predator consumes 16 kg wet, which is 2 kg of
+        CNP, and the 16 kg wet remainder deposits 2 kg of CNP as carcass. Consumed
+        plus carcass CNP must equal the 4 kg of CNP killed.
+        """
+        from virtual_ecosystem.models.animal.cnp import CNP
+        from virtual_ecosystem.models.animal.decay import CarcassPool
+
+        prey = wet_cohort_factory(mass=16.0, individuals=10)
+        predator = mocker.Mock()
+        predator.functional_group.mechanical_efficiency = 0.5
+
+        pool = CarcassPool(
+            scavengeable_cnp=CNP(0.0, 0.0, 0.0), decomposed_cnp=CNP(0.0, 0.0, 0.0)
+        )
+        mocker.patch.object(
+            prey, "find_intersecting_carcass_pools", return_value=[pool]
+        )
+
+        consumed = prey.get_eaten(32.0, predator, {})
+
+        assert prey.individuals == 8
+        for element, proportion in prey.cnp_proportions.items():
+            assert consumed[element] == pytest.approx(2.0 * proportion)
+
+        carcass = pool.scavengeable_cnp.total + pool.decomposed_cnp.total
+        assert carcass == pytest.approx(2.0)
+        assert sum(consumed.values()) + carcass == pytest.approx(4.0)
+
+    @pytest.mark.parametrize(
+        "respiration_proportion",
+        [
+            pytest.param(0.0, id="none_respired"),
+            pytest.param(0.9, id="partial_respiration"),
+            pytest.param(1.0, id="all_respired"),
+        ],
+    )
+    def test_metabolic_loss_reaches_sinks_as_cnp(
+        self, mocker, wet_cohort_factory, respiration_proportion: float
+    ) -> None:
+        """Test that wet metabolic loss reaches respiration and excreta as CNP only.
+
+        Body 80 kg wet (10 kg CNP) per individual, two individuals. The mocked rate is
+        1% of body mass per day, 0.8 kg wet per day, so 30 days removes 24 kg wet per
+        individual. Of that, 3 kg is CNP (24 / 8), so the cohort loses 6 kg of CNP in
+        total and its body falls to 56 kg wet. Respiration plus excreta must carry
+        exactly that 6 kg of CNP, split by element in body proportions, and the
+        excrement pools must receive exactly the excreta. Without the conversion,
+        48 kg would reach the sinks.
+        """
+        from virtual_ecosystem.models.animal.cnp import CNP
+        from virtual_ecosystem.models.animal.decay import ExcrementPool
+
+        cohort = wet_cohort_factory(mass=80.0, individuals=2)
+        cohort.constants = cohort.constants.model_copy(
+            update={"carbon_respiration_proportion": respiration_proportion}
+        )
+        proportions = cohort.cnp_proportions
+
+        pools = [
+            ExcrementPool(
+                scavengeable_cnp=CNP(0.0, 0.0, 0.0),
+                decomposed_cnp=CNP(0.0, 0.0, 0.0),
+            )
+            for _ in range(2)
+        ]
+
+        mocker.patch(
+            "virtual_ecosystem.models.animal.scaling_functions.metabolic_rate",
+            return_value=0.8,
+        )
+
+        waste = cohort.metabolize(25.0, timedelta64(30, "D"))
+        respired, excreta = cohort.partition_metabolic_waste(waste)
+        cohort.excrete(excreta, pools)
+
+        # Body loses 24 kg wet per individual
+        assert cohort.mass_current == pytest.approx(56.0, rel=1e-12)
+
+        # Cohort-total CNP lost is 6 kg, in body proportions
+        expected_lost = {e: 6.0 * p for e, p in proportions.items()}
+
+        # Each element reaches exactly one sink
+        assert respired == pytest.approx(
+            expected_lost["C"] * respiration_proportion, rel=1e-12, abs=1e-12
+        )
+        assert respired + excreta["C"] == pytest.approx(expected_lost["C"], rel=1e-12)
+        assert excreta["N"] == pytest.approx(expected_lost["N"], rel=1e-12)
+        assert excreta["P"] == pytest.approx(expected_lost["P"], rel=1e-12)
+
+        # The excrement pools receive exactly the excreta
+        for element in ("C", "N", "P"):
+            deposited = sum(
+                pool.scavengeable_cnp[element] + pool.decomposed_cnp[element]
+                for pool in pools
+            )
+            assert deposited == pytest.approx(excreta[element], rel=1e-12, abs=1e-12)
+
+        # Everything that left the body is CNP: 6 kg in total, not 48 kg wet
+        assert respired + sum(excreta.values()) == pytest.approx(6.0, rel=1e-12)
+
+    @pytest.mark.parametrize(
+        "taxa", ["mammal", "bird", "reptile", "amphibian", "invertebrate"]
+    )
+    def test_real_default_compositions_hold_invariants(
+        self, mocker, wet_cohort_factory, taxa: str
+    ) -> None:
+        """Test the wet/CNP invariants for every taxon under the real default values.
+
+        The per-taxon values are expected to be revised, so no per-taxon numbers are
+        pinned here. Instead, for each taxon:
+
+        * the composition is non-trivial (wet_per_cnp > 1);
+        * a 16 kg wet cohort recovers the input water and CNP fractions, and its
+          components add back up to wet mass;
+        * growth of 1 kg CNP per individual raises wet mass by exactly
+          wet_per_cnp kg and conserves CNP;
+        * a 1.6 kg wet metabolic loss removes exactly 1.6 / wet_per_cnp kg of CNP
+          per individual;
+        * wet mass equals mass_cnp.total * wet_per_cnp after each step.
+        """
+        from virtual_ecosystem.models.animal.animal_traits import TaxaType
+        from virtual_ecosystem.models.animal.model_config import AnimalConstants
+
+        constants = AnimalConstants()
+        terms = constants.body_composition_terms[TaxaType(taxa)]
+        f = terms["cnp_fraction_of_dry"]
+        w = terms["water_fraction"]
+
+        individuals = 2
+        cohort = wet_cohort_factory(
+            mass=16.0,
+            individuals=individuals,
+            taxa=taxa,
+            composition=None,
+            constants=constants,
+        )
+        wpc = cohort.wet_per_cnp
+
+        # The real values are non-trivial
+        assert wpc > 1.0
+
+        # Initialisation: wet mass in, input fractions recovered
+        assert cohort.mass_current == pytest.approx(16.0, rel=1e-12)
+        assert cohort.water_mass / cohort.mass_current == pytest.approx(w, rel=1e-12)
+        assert cohort.mass_cnp.total / cohort.dry_mass == pytest.approx(f, rel=1e-12)
+        assert (
+            cohort.mass_cnp.total + cohort.other_dry_mass + cohort.water_mass
+        ) == pytest.approx(cohort.mass_current, rel=1e-12)
+
+        # Growth: 1 kg CNP per individual, in body proportions, well below the ceiling
+        cnp_before = cohort.mass_cnp.total
+        intake = {e: 1.0 * individuals * p for e, p in cohort.cnp_proportions.items()}
+
+        waste = cohort.grow(intake)
+
+        assert cohort.mass_current == pytest.approx(16.0 + wpc, rel=1e-12)
+        assert cohort.mass_cnp.total - cnp_before == pytest.approx(1.0, rel=1e-12)
+        assert sum(waste.values()) == pytest.approx(0.0, abs=1e-12)
+        assert cohort.mass_current == pytest.approx(
+            cohort.mass_cnp.total * wpc, rel=1e-12
+        )
+
+        # Metabolism: 1.6 kg wet per individual over one day
+        wet_before = cohort.mass_current
+        cnp_before = cohort.mass_cnp.total
+        mocker.patch(
+            "virtual_ecosystem.models.animal.scaling_functions.metabolic_rate",
+            return_value=1.6,
+        )
+
+        metabolic_waste = cohort.metabolize(25.0, timedelta64(1, "D"))
+
+        assert wet_before - cohort.mass_current == pytest.approx(1.6, rel=1e-12)
+        assert cnp_before - cohort.mass_cnp.total == pytest.approx(1.6 / wpc, rel=1e-12)
+        assert sum(metabolic_waste.values()) == pytest.approx(
+            1.6 / wpc * individuals, rel=1e-12
+        )
+        assert cohort.mass_current == pytest.approx(
+            cohort.mass_cnp.total * wpc, rel=1e-12
+        )
+
+    def test_predation_converts_with_each_cohorts_own_composition(
+        self, mocker, wet_cohort_factory
+    ) -> None:
+        """Test predation uses the prey's factor for loss and the predator's for gain.
+
+        Prey: 16 kg wet each at wet_per_cnp = 8 (2 kg CNP), 10 individuals.
+        Predator: 16 kg wet each at wet_per_cnp = 4 (4 kg CNP), 2 individuals.
+
+        The predator requests 32 kg wet, which kills two prey (32 kg wet, 4 kg CNP).
+        With mechanical efficiency 0.5 it ingests 16 kg wet, which is 2 kg CNP at the
+        prey's factor, and the other 2 kg CNP go to the carcass pool. With conversion
+        efficiency 0.5, 1 kg CNP is assimilated and 1 kg is unassimilated.
+
+        Growing on 1 kg CNP across 2 predators adds 0.5 kg CNP each, which is 2 kg wet
+        at the predator's factor, so each predator ends at 18 kg wet. Using the prey's
+        factor would give 20 kg; using no conversion would give 16.5 kg.
+        """
+        from virtual_ecosystem.models.animal.cnp import CNP
+        from virtual_ecosystem.models.animal.decay import CarcassPool
+
+        prey = wet_cohort_factory(
+            mass=16.0, individuals=10, composition=(0.5, 0.75), name="prey"
+        )
+        predator = wet_cohort_factory(
+            mass=16.0, individuals=2, composition=(0.5, 0.5), name="predator"
+        )
+
+        assert prey.wet_per_cnp == pytest.approx(8.0)
+        assert predator.wet_per_cnp == pytest.approx(4.0)
+
+        predator.functional_group.mechanical_efficiency = 0.5
+        predator.functional_group.conversion_efficiency = 0.5
+
+        pool = CarcassPool(
+            scavengeable_cnp=CNP(0.0, 0.0, 0.0), decomposed_cnp=CNP(0.0, 0.0, 0.0)
+        )
+        mocker.patch.object(
+            prey, "find_intersecting_carcass_pools", return_value=[pool]
+        )
+
+        # Mock the encounter set-up so the predator requests exactly 32 kg wet
+        mocker.patch.object(predator, "calculate_theta_opt_i", return_value=0.1)
+        mocker.patch.object(
+            predator, "get_territory_intersection", return_value=(set(), 5000.0)
+        )
+        mocker.patch.object(
+            predator, "_build_prey_bin_densities", return_value={5: 0.001}
+        )
+        mocker.patch.object(
+            predator,
+            "calculate_total_handling_time_for_predation",
+            return_value=1.0,
+        )
+        mocker.patch.object(
+            predator, "calculate_consumed_mass_predation", return_value=32.0
+        )
+
+        gain, unassimilated = predator.delta_mass_predation([prey], {}, 1.0)
+
+        # Prey lose two individuals: 32 kg wet, 4 kg CNP
+        assert prey.individuals == 8
+
+        # Ingested CNP is converted with the prey's factor and split by efficiency
+        assert sum(gain.values()) == pytest.approx(1.0, rel=1e-12)
+        assert sum(unassimilated.values()) == pytest.approx(1.0, rel=1e-12)
+        carcass = pool.scavengeable_cnp.total + pool.decomposed_cnp.total
+        assert carcass == pytest.approx(2.0, rel=1e-12)
+
+        # CNP is conserved: killed = assimilated + unassimilated + carcass
+        assert sum(gain.values()) + sum(unassimilated.values()) + carcass == (
+            pytest.approx(4.0, rel=1e-12)
+        )
+
+        # Growth uses the predator's own factor
+        waste = predator.grow(gain)
+
+        assert predator.mass_current == pytest.approx(18.0, rel=1e-12)
+        assert predator.mass_cnp.total == pytest.approx(4.5, rel=1e-12)
+        assert sum(waste.values()) == pytest.approx(0.0, abs=1e-12)
+
+    def test_birth_conserves_cnp_under_wet_mass(
+        self, animal_model_instance, wet_cohort_factory
+    ) -> None:
+        """Test that the CNP leaving the parent equals the CNP in the new offspring.
+
+        Composition f = 0.5, w = 0.75 (wet_per_cnp = 8). Each offspring is 8 kg wet at
+        birth, so it costs 1 kg of CNP. Two parents each hold 3.25 kg of reproductive
+        CNP (26 kg wet-equivalent), so 3.25 offspring per parent are possible and
+        int(3.25 * 2) = 6 are produced. Each parent spends 3 kg of CNP and keeps
+        0.25 kg left over because the count is floored. Body mass is unchanged
+        (iteroparous).
+
+        Without the wet-to-CNP conversion each offspring would cost 8 kg of CNP and
+        no offspring would be produced.
+        """
+        from virtual_ecosystem.models.animal.cnp import CNP
+
+        model = animal_model_instance
+        parent = wet_cohort_factory(
+            mass=80.0,
+            individuals=2,
+            name="wet_birth_test",
+            grid=model.data.grid,
+        )
+        model.functional_groups.append(parent.functional_group)
+
+        proportions = parent.cnp_proportions
+        parent.reproductive_mass_cnp = CNP(
+            **{e: 3.25 * p for e, p in proportions.items()}
+        )
+
+        body_before = parent.mass_current
+        repro_cnp_before = parent.reproductive_mass_cnp.total * parent.individuals
+        existing_ids = set(model.active_cohorts)
+
+        model.birth(parent)
+
+        new_ids = set(model.active_cohorts) - existing_ids
+        assert len(new_ids) == 1
+        offspring = model.active_cohorts[new_ids.pop()]
+
+        # Six offspring at 8 kg wet, each holding 1 kg of CNP
+        assert offspring.individuals == 6
+        assert offspring.mass_current == pytest.approx(8.0, rel=1e-12)
+        assert offspring.mass_cnp.total == pytest.approx(1.0, rel=1e-12)
+        for element, proportion in proportions.items():
+            assert offspring.mass_cnp[element] == pytest.approx(proportion, rel=1e-12)
+
+        # Each parent keeps 0.25 kg of reproductive CNP; body is untouched
+        assert parent.reproductive_mass_cnp.total == pytest.approx(0.25, rel=1e-12)
+        assert parent.mass_current == pytest.approx(body_before, rel=1e-12)
+
+        # Conservation: CNP leaving the parents equals CNP in the offspring cohort
+        repro_cnp_after = parent.reproductive_mass_cnp.total * parent.individuals
+        offspring_cnp = offspring.mass_cnp.total * offspring.individuals
+        assert repro_cnp_before - repro_cnp_after == pytest.approx(
+            offspring_cnp, rel=1e-12
+        )
+        assert offspring_cnp == pytest.approx(6.0, rel=1e-12)

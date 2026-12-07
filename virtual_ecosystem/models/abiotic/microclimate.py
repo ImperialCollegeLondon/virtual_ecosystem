@@ -257,6 +257,7 @@ def generate_hourly_forcing(
     month: int,
     days: int,
     latitude: float,
+    soil_layer_index: int,
     abiotic_constants: AbioticConstants,
 ) -> dict[str, Any]:
     """Generate hourly profiles for atmospheric forcing variables.
@@ -272,6 +273,7 @@ def generate_hourly_forcing(
         month: Current month (1-12)
         days: Number of days per month
         latitude: Latitude of the location, [degrees]
+        soil_layer_index: Index of the topsoil layer in the radiation arrays
         abiotic_constants: Set of constants for abiotic model
 
     Returns:
@@ -283,9 +285,15 @@ def generate_hourly_forcing(
                 "downward_shortwave_radiation", time_index
             ).to_numpy(),
             shortwave_absorption_by_canopy=data["shortwave_absorption"].to_numpy(),
-            fraction_par_used=abiotic_constants.fraction_par_used_for_photosynthesis,
+            light_use_efficiency=data["light_use_efficiency"].to_numpy(),
+            photosynthetic_energy_content_of_carbon=(
+                abiotic_constants.photosynthetic_energy_content_of_carbon
+            ),
             leaf_absorptance_non_par=abiotic_constants.leaf_absorptance_non_par,
             par_fraction=abiotic_constants.par_fraction_of_shortwave_radiation,
+            dsr_to_ppfd=abiotic_constants.dsr_to_ppfd,
+            soil_layer_index=soil_layer_index,
+            surface_albedo=abiotic_constants.surface_albedo,
         )
     )
 
@@ -305,6 +313,7 @@ def generate_hourly_forcing(
         daily_temp_range=data.get_time_slice(
             "diurnal_temperature_range_ref", time_index
         ).to_numpy(),
+        abiotic_constants=abiotic_constants,
     )
 
 
@@ -780,6 +789,7 @@ def update_atmospheric_humidity(
     # Update atmospheric humidity variables, integration interval 1 hour
     output_vars = energy_balance.update_humidity_vpd(
         saturated_vapour_pressure=saturated_vapour_pressure_air,
+        temperature=state["air_temperature"],
         specific_humidity_mixed=specific_humidity_mixed,
         layer_thickness=static["geometry"]["thickness"],
         atmospheric_pressure=static["atmospheric_pressure"],
@@ -788,6 +798,7 @@ def update_atmospheric_humidity(
             core_constants.molecular_weight_ratio_water_to_dry_air
         ),
         dry_air_factor=abiotic_constants.dry_air_factor,
+        pyrealm_core_constants=pyrealm_core_constants,
         cell_area=static["cell_area"],
         limits_relative_humidity=abiotic_bounds.relative_humidity,
         limits_vapour_pressure_deficit=abiotic_bounds.vapour_pressure_deficit,
@@ -1124,6 +1135,7 @@ def run_microclimate(
         month=month,
         days=days,
         latitude=latitude,
+        soil_layer_index=layer_structure.index_topsoil_scalar,
         abiotic_constants=abiotic_constants,
     )
 

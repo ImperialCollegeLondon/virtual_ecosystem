@@ -242,6 +242,9 @@ def test_setup_and_update_hydrology_model_ranges(
     fixture_configuration.core.timing.__dict__["update_interval_seconds"] = (
         update_interval.to("seconds").magnitude
     )
+    fixture_hydrology_init_data["elevation"].attrs.update(
+        {"long_name": "Surface elevation", "units": "m"}
+    )
     # Initialize core and model
     core_components = CoreComponents(fixture_configuration.core)
     lyr_strct = core_components.layer_structure
@@ -292,6 +295,7 @@ def test_setup_and_update_hydrology_model_ranges(
     from virtual_ecosystem.models.hydrology import below_ground
 
     daily_soil_moisture = []
+    daily_actual_transpiration = []
     daily_groundwater_loss = []
     update_soil_moisture = below_ground.update_soil_moisture
     update_groundwater_storage = below_ground.update_groundwater_storage
@@ -299,6 +303,7 @@ def test_setup_and_update_hydrology_model_ranges(
     def record_soil_moisture(*args, **kwargs):
         result = update_soil_moisture(*args, **kwargs)
         daily_soil_moisture.append(result["soil_moisture"].copy())
+        daily_actual_transpiration.append(result["transpiration"].copy())
         return result
 
     def record_groundwater_loss(*args, **kwargs):
@@ -313,6 +318,10 @@ def test_setup_and_update_hydrology_model_ranges(
 
     # Run the update step
     model.update(time_index=1, seed=42)
+
+    resistance_attrs = model.data["aerodynamic_resistance_soil"].attrs
+    assert resistance_attrs["unit"] == "s m-1"
+    assert resistance_attrs["description"] == "Aerodynamic resistance soil"
 
     assert set(model.vars_updated).issubset(model.data.data.data_vars)
     assert set(model.data_object_templates) == set(model.vars_updated)
@@ -344,6 +353,23 @@ def test_setup_and_update_hydrology_model_ranges(
     np.testing.assert_allclose(
         model.data["soil_moisture_daily"][:, soil_indices],
         np.stack(daily_soil_moisture, axis=0),
+    )
+    expected_daily_actual_transpiration = np.stack(
+        daily_actual_transpiration,
+        axis=0,
+    )
+    assert model.data["actual_transpiration_daily"].dims == ("day", "cell_id")
+    np.testing.assert_allclose(
+        model.data["actual_transpiration_daily"],
+        expected_daily_actual_transpiration,
+    )
+    np.testing.assert_allclose(
+        model.data["actual_transpiration"],
+        np.sum(expected_daily_actual_transpiration, axis=0),
+    )
+    assert np.all(
+        model.data["actual_transpiration"].to_numpy()
+        <= np.nansum(model.data["transpiration"].to_numpy(), axis=0) + 1e-10
     )
     np.testing.assert_array_equal(
         model.data["soil_moisture_daily"]["layers"],
