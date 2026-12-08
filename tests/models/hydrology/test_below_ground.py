@@ -96,7 +96,7 @@ def test_calculate_vertical_flow_is_nonnegative_and_capped():
     assert np.all(flow[-1] <= available_water_mm[-1])
 
 
-def test_update_soil_moisture(fixture_hydrology_constants):
+def test_update_soil_moisture(fixture_core_constants):
     """Test soil moisture update."""
 
     from virtual_ecosystem.models.hydrology.below_ground import update_soil_moisture
@@ -117,9 +117,9 @@ def test_update_soil_moisture(fixture_hydrology_constants):
         vertical_flow=vertical_flow,
         transpiration=transpiration,
         subsurface_stormflow=subsurface_stormflow,
-        soil_moisture_saturation=fixture_hydrology_constants.soil_moisture_saturation
+        soil_moisture_saturation=fixture_core_constants.soil_moisture_saturation
         * layer_thickness,
-        soil_moisture_residual=fixture_hydrology_constants.soil_moisture_residual
+        soil_moisture_residual=fixture_core_constants.soil_moisture_residual
         * layer_thickness,
     )
 
