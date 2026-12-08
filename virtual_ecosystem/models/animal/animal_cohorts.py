@@ -106,8 +106,8 @@ class AnimalCohort:
         """The amount of time [days] between birth and adult body-mass."""
         self.time_since_maturity: float = 0.0
         """The amount of time [days] since reaching adult body-mass."""
-        self.prey_groups: dict[str, tuple[float, float]] = {}
-        """The identification of usable food resources."""
+        self.prey_groups: set[str] = set()
+        """Names of the prey and resource groups this cohort can eat."""
         self.territory_size = sf.territory_size(
             self.functional_group.adult_mass,
             self.constants.territory_size_terms[self.functional_group.metabolic_type][
@@ -1056,9 +1056,30 @@ class AnimalCohort:
             + self.n_prey_mass_bins // 2
         )
 
+    def _prey_bin(self, prey: AnimalCohort) -> int | None:
+        """Return the prey's mass bin if Madingley would count it, else None.
+
+        Madingley counts a prey cohort in Theta, in the handling-time sum and in
+        what is eaten only when ``prey_mass > 0`` and ``0 < bin < n_bins``.
+        Bin 0 is excluded. Because the bin index truncates
+        toward zero, the window is asymmetric: from -2.5 sigma up to (not including)
+        +3 sigma in log mass about the predator's optimum.
+
+        Args:
+            prey: A candidate prey cohort.
+
+        Returns:
+            The bin index if the prey is inside the window, otherwise None.
+        """
+        if prey.mass_current <= 0.0:
+            return None
+        b = self._mass_bin(prey.mass_current)
+        return b if 0 < b < self.n_prey_mass_bins else None
+
     def _build_prey_bin_densities(
         self,
         animal_list: list[AnimalCohort],
+        prey_bins: dict[int, int],
     ) -> dict[int, float]:
         """Build a mapping of mass bin index to cumulative prey density.
 
@@ -1069,7 +1090,10 @@ class AnimalCohort:
         it with an ha/day search rate and an ha territory intersection consistently.
 
         Args:
-            animal_list: Prey cohorts available to this predator.
+            animal_list: Prey cohorts inside this predator's feeding window, as
+                filtered once per encounter in delta_mass_predation.
+            prey_bins: Mass bin of each prey cohort, keyed by ``id(prey)``, computed
+                once per encounter by ``_prey_bin``.
 
         Returns:
             Dict mapping each occupied bin index to the cumulative prey density
@@ -1079,8 +1103,9 @@ class AnimalCohort:
         A_cell_ha = self.grid.cell_area / 10000.0  # m^2 -> ha, native theta unit
         bin_densities: dict[int, float] = {}
 
+        # Sum each prey cohort's density into the bin it was assigned to
         for cohort in animal_list:
-            b = self._mass_bin(cohort.mass_current)
+            b = prey_bins[id(cohort)]
             bin_densities[b] = (
                 bin_densities.get(b, 0.0) + cohort.individuals / A_cell_ha
             )
@@ -1120,6 +1145,7 @@ class AnimalCohort:
     def calculate_total_handling_time_for_predation(
         self,
         animal_list: list[AnimalCohort],
+        prey_bins: dict[int, int],
         bin_densities: dict[int, float],
         intersection_areas: dict[int, float],
     ) -> float:
@@ -1133,7 +1159,10 @@ class AnimalCohort:
         denominator: 1 + ∑(K_i,m · H_i,m).
 
         Args:
-            animal_list: All prey cohorts available to the predator.
+            animal_list: Prey cohorts inside this predator's feeding window, as
+                filtered once per encounter in delta_mass_predation.
+            prey_bins: Mass bin of each prey cohort, keyed by ``id(prey)``, computed
+                once per encounter by ``_prey_bin``.
             bin_densities: Pre-computed mapping of mass bin index to cumulative
                 prey density, built once per encounter by _build_prey_bin_densities.
             intersection_areas: Pre-computed mapping of prey cohort id to territory
@@ -1165,7 +1194,7 @@ class AnimalCohort:
                 ),
                 prey.individuals,
                 intersection_areas[id(prey)],
-                bin_densities.get(self._mass_bin(prey.mass_current), 0.0),
+                bin_densities.get(prey_bins[id(prey)], 0.0),
             )
             for prey in animal_list
         )
@@ -1174,20 +1203,22 @@ class AnimalCohort:
         self,
         target_cohort: AnimalCohort,
         intersection_area: float,
+        target_bin: int,
         bin_densities: dict[int, float],
         total_handling_time: float,
     ) -> float:
         """Method to determine instantaneous predation rate on cohort j.
 
-        Implements the Holling type III functional response for predation. All
-        encounter-level quantities (theta_opt, bin_densities, total_handling_time)
-        are pre-computed once per encounter in delta_mass_predation and passed in
-        to avoid redundant recomputation across prey.
+        Implements the Holling type III functional response for predation.
+        target_bin, bin_densities and total_handling_time are pre-computed once per
+        encounter in delta_mass_predation and passed in; theta and sigma are read from
+        the cohort and its functional group.
 
         Args:
             target_cohort: The prey cohort from which mass will be consumed.
             intersection_area: Pre-computed overlap area between predator and target
                 territories in m2.
+            target_bin: The target cohort's mass bin, from ``_prey_bin``.
             bin_densities: Pre-computed mapping of mass bin index to cumulative prey
                 density, built once per encounter by _build_prey_bin_densities.
             total_handling_time: Pre-computed Holling type III denominator sum
@@ -1207,7 +1238,7 @@ class AnimalCohort:
             self.functional_group.sigma_opt_pred_prey,
         )
         alpha = self.calculate_predation_search_rate(w_bar)
-        target_bin = self._mass_bin(target_cohort.mass_current)
+        # Density of prey in the target's own bin (Madingley Theta for this prey)
         theta = bin_densities.get(target_bin, 0.0)
         k_target = self.calculate_potential_prey_consumed(
             alpha, N_target, theta, intersection_area
@@ -1221,6 +1252,7 @@ class AnimalCohort:
         target_cohort: AnimalCohort,
         adjusted_dt: float,
         intersection_area: float,
+        target_bin: int,
         bin_densities: dict[int, float],
         total_handling_time: float,
     ) -> float:
@@ -1235,6 +1267,7 @@ class AnimalCohort:
             adjusted_dt: Time available for foraging on this diet category [days].
             intersection_area: Pre-computed overlap area between predator and target
                 territories in m2.
+            target_bin: The target cohort's mass bin, from ``_prey_bin``.
             bin_densities: Pre-computed mapping of mass bin index to cumulative prey
                 density, built once per encounter by _build_prey_bin_densities.
             total_handling_time: Pre-computed Holling type III denominator sum
@@ -1246,6 +1279,7 @@ class AnimalCohort:
         F = self.F_i_j_individual(
             target_cohort,
             intersection_area,
+            target_bin,
             bin_densities,
             total_handling_time,
         )
@@ -1265,8 +1299,11 @@ class AnimalCohort:
 
         This is Madingley's delta_assimilation_mass_predation.
 
-        Pre-computes territory intersections and builds
-        the prey bin density dict.
+        Applies Madingley's feeding window once per encounter: each prey's mass bin
+        is computed a single time, and prey outside ``0 < bin < n_bins`` (or with no
+        mass) are dropped before any territory or kernel calculation. The bins,
+        territory intersections and per-bin prey densities are then computed once
+        and reused for every prey. Theta is the cohort's stored ``theta_opt``.
 
         Ingested prey mass is split by ``conversion_efficiency`` into an assimilated
         fraction and an unassimilated fraction, matching the treatment of non-predation
@@ -1300,20 +1337,35 @@ class AnimalCohort:
         if not animal_list:
             return total_gain, total_unassimilated
 
-        # Pre-compute once per encounter
+        # Apply the feeding window once. Each prey's bin is computed here and reused
+        # below; prey outside 0 < bin < n_bins never reach the territory or kernel
+        # calculations, so they cost one bin calculation instead of several.
+        prey_bins: dict[int, int] = {}
+        in_window: list[AnimalCohort] = []
+        for prey in animal_list:
+            prey_bin = self._prey_bin(prey)
+            if prey_bin is not None:
+                prey_bins[id(prey)] = prey_bin
+                in_window.append(prey)
+
+        if not in_window:
+            return total_gain, total_unassimilated
+
+        # Pre-compute once per encounter, for in-window prey only
         intersection_areas = {
-            id(prey): self.get_territory_intersection(prey)[1] for prey in animal_list
+            id(prey): self.get_territory_intersection(prey)[1] for prey in in_window
         }
-        bin_densities = self._build_prey_bin_densities(animal_list)
+        bin_densities = self._build_prey_bin_densities(in_window, prey_bins)
         total_handling_time = self.calculate_total_handling_time_for_predation(
-            animal_list, bin_densities, intersection_areas
+            in_window, prey_bins, bin_densities, intersection_areas
         )
 
         conv_eff = self.functional_group.conversion_efficiency
 
-        for prey_cohort in animal_list:
+        for prey_cohort in in_window:
             intersection_area = intersection_areas[id(prey_cohort)]
 
+            # No territory overlap means no encounter
             if intersection_area == 0.0:
                 continue
 
@@ -1321,6 +1373,7 @@ class AnimalCohort:
                 prey_cohort,
                 adjusted_dt,
                 intersection_area,
+                prey_bins[id(prey_cohort)],
                 bin_densities,
                 total_handling_time,
             )
@@ -2000,24 +2053,30 @@ class AnimalCohort:
     def can_prey_on(self, prey_cohort: AnimalCohort) -> bool:
         """Check if the cohort can prey upon another cohort.
 
-        Determines if another animal cohort is suitable prey based on the predator's
-        defined prey groups, prey body mass, and vertical occupancy.
+        Determines whether another animal cohort is suitable prey based on the
+        predator's prey groups, the prey's body mass and abundance, and vertical
+        occupancy. Prey size relative to the predator is not checked here: it is
+        decided at predation time by the feeding window (``_prey_bin``), which
+        follows Madingley's ``0 < bin < n_bins`` rule.
 
         Args:
             prey_cohort: An animal cohort potentially being preyed upon.
 
         Returns:
-            True if the prey cohort meets size, identity, and vertical occupancy
-              criteria, False otherwise.
+            True if the prey cohort belongs to an edible group, has positive mass
+            and individuals, is not this cohort, and shares a vertical layer;
+            False otherwise.
         """
+        # The predator's diet must include the prey's functional group
         if prey_cohort.functional_group.name not in self.prey_groups:
             return False
 
-        min_size, max_size = self.prey_groups[prey_cohort.functional_group.name]
-
         return (
-            min_size <= prey_cohort.mass_current <= max_size
+            # Positive mass is required: the feeding kernel takes log(prey mass).
+            # The old placeholder size range rejected zero mass implicitly.
+            prey_cohort.mass_current > 0.0
             and prey_cohort.individuals > 0
+            # No cannibalism, as in Madingley
             and prey_cohort is not self
             and self.match_vertical(prey_cohort.functional_group.vertical_occupancy)
         )

@@ -287,51 +287,51 @@ def test_herbivore_prey_group_selection(functional_group_list_instance):
         prey_group_selection,
     )
 
-    result = prey_group_selection(
-        DietType.HERBIVORE, 10.0, (0.1, 1000.0), functional_group_list_instance
-    )
+    result = prey_group_selection(DietType.HERBIVORE, functional_group_list_instance)
     expected = {
-        "plants": (0.0, 0.0),
-        "litter": (0.0, 0.0),
+        "plants",
+        "litter",
     }
     assert result == expected
 
 
 def test_carnivore_prey_group_selection(functional_group_list_instance):
-    """Test for carnivore diet type selection."""
+    """Test for carnivore diet type selection.
+
+    Every vertebrate and invertebrate group is selectable whatever its size: the
+    placeholder (0.0001, 1000.0) kg range was replaced by the feeding window.
+    """
     from virtual_ecosystem.models.animal.scaling_functions import (
         DietType,
         prey_group_selection,
     )
 
-    result = prey_group_selection(
-        DietType.CARNIVORE, 10.0, (0.1, 1000.0), functional_group_list_instance
-    )
+    result = prey_group_selection(DietType.CARNIVORE, functional_group_list_instance)
     expected_output = {
-        "herbivorous_mammal": (0.0001, 1000.0),
-        "carnivorous_mammal": (0.0001, 1000.0),
-        "herbivorous_bird": (0.0001, 1000.0),
-        "carnivorous_bird": (0.0001, 1000.0),
-        "herbivorous_insect_iteroparous": (0.0001, 1000.0),
-        "carnivorous_insect_iteroparous": (0.0001, 1000.0),
-        "herbivorous_insect_semelparous": (0.0001, 1000.0),
-        "carnivorous_insect_semelparous": (0.0001, 1000.0),
-        "caterpillar": (0.0001, 1000.0),
-        "swallow": (0.0001, 1000.0),
-        "frog": (0.0001, 1000.0),
-        "earthworm": (0.0001, 1000.0),
-        "butterfly": (0.0001, 1000.0),
-        "detritivorous_insect": (0.0001, 1000.0),
-        "dung_beetle": (0.0001, 1000.0),
-        "scavenging_mammal": (0.0001, 1000.0),
-        "fungivorous_mammal": (0.0001, 1000.0),
-        "herbivorous_lizard": (0.0001, 1000.0),
-        "carnivorous_snake": (0.0001, 1000.0),
-        "thermophilic_lizard": (0.0001, 1000.0),
-        "omnivorous_terrestrial_larvae": (0.0001, 1000.0),
-        "insectivorous_lizard": (0.0001, 1000.0),
-        "carcasses": (0.0, 0.0),
-        "excrement": (0.0, 0.0),
+        "herbivorous_mammal",
+        "carnivorous_mammal",
+        "herbivorous_bird",
+        "carnivorous_bird",
+        "herbivorous_insect_iteroparous",
+        "carnivorous_insect_iteroparous",
+        "herbivorous_insect_semelparous",
+        "carnivorous_insect_semelparous",
+        "caterpillar",
+        "swallow",
+        "frog",
+        "earthworm",
+        "butterfly",
+        "detritivorous_insect",
+        "dung_beetle",
+        "scavenging_mammal",
+        "fungivorous_mammal",
+        "herbivorous_lizard",
+        "carnivorous_snake",
+        "thermophilic_lizard",
+        "omnivorous_terrestrial_larvae",
+        "insectivorous_lizard",
+        "carcasses",
+        "excrement",
     }
     assert result == expected_output
 
@@ -343,11 +343,9 @@ def test_fungivore_prey_group_selection(functional_group_list_instance):
         prey_group_selection,
     )
 
-    result = prey_group_selection(
-        DietType.FUNGI, 10.0, (0.1, 1000.0), functional_group_list_instance
-    )
+    result = prey_group_selection(DietType.FUNGI, functional_group_list_instance)
     expected = {
-        "fungi": (0.0, 0.0),
+        "fungi",
     }
     assert result == expected
 
@@ -356,79 +354,62 @@ def test_fungivore_prey_group_selection(functional_group_list_instance):
     "diet_flag, expected",
     [
         # Pure scavengers
-        (DietType.WASTE, {"excrement": (0.0, 0.0)}),
-        (DietType.CARCASSES, {"carcasses": (0.0, 0.0)}),
+        (DietType.WASTE, {"excrement"}),
+        (DietType.CARCASSES, {"carcasses"}),
         # Combined decay sources
         (
             DietType.WASTE | DietType.CARCASSES,
-            {"excrement": (0.0, 0.0), "carcasses": (0.0, 0.0)},
+            {"excrement", "carcasses"},
         ),
         # Herbivory + scavenging
         (
             DietType.HERBIVORE | DietType.CARCASSES,
             {
-                "plants": (0.0, 0.0),
-                "litter": (0.0, 0.0),
-                "carcasses": (0.0, 0.0),
+                "plants",
+                "litter",
+                "carcasses",
             },
         ),
         # Herbivory + waste
         (
             DietType.HERBIVORE | DietType.WASTE,
             {
-                "plants": (0.0, 0.0),
-                "litter": (0.0, 0.0),
-                "excrement": (0.0, 0.0),
+                "plants",
+                "litter",
+                "excrement",
             },
         ),
         # Detritivory only
         (
             DietType.DETRITUS,
-            {"litter": (0.0, 0.0)},
+            {"litter"},
         ),
     ],
 )
 def test_combined_diet_flags(diet_flag, expected, functional_group_list_instance):
-    """Test combinations of dietary flags and expected prey/resource groups."""
+    """Test combinations of dietary flags and expected prey/resource groups.
+
+    prey_group_selection returns group names only; prey size is decided by the
+    predator's feeding window at predation time.
+    """
     from virtual_ecosystem.models.animal.scaling_functions import prey_group_selection
 
     result = prey_group_selection(
-        diet_flag,
-        mass=10.0,
-        terms=(0.1, 1000.0),
-        functional_groups=functional_group_list_instance,
+        diet_flag, functional_groups=functional_group_list_instance
     )
     assert result == expected
 
 
 def test_prey_group_selection_invalid_diet_type(functional_group_list_instance):
-    """Test for an invalid diet type input (wrong type)."""
+    """Test for an invalid diet type input (wrong type).
+
+    The TypeError must come from the diet type itself, not from the call, so the
+    message is checked: a string cannot be combined with DietType flags.
+    """
     from virtual_ecosystem.models.animal.scaling_functions import prey_group_selection
 
-    with pytest.raises(TypeError):
-        prey_group_selection(
-            "omnivore", 10.0, (0.1, 1000.0), functional_group_list_instance
-        )
-
-
-def test_prey_group_selection_mass_and_terms_impact(functional_group_list_instance):
-    """Test to ensure `mass` and `terms` don't affect output."""
-    from virtual_ecosystem.models.animal.scaling_functions import (
-        DietType,
-        prey_group_selection,
-    )
-
-    result_default = prey_group_selection(
-        DietType.CARNIVORE, 10.0, (0.1, 1000.0), functional_group_list_instance
-    )
-    result_diff_mass = prey_group_selection(
-        DietType.CARNIVORE, 50.0, (0.1, 1000.0), functional_group_list_instance
-    )
-    result_diff_terms = prey_group_selection(
-        DietType.CARNIVORE, 10.0, (0.5, 500.0), functional_group_list_instance
-    )
-
-    assert result_default == result_diff_mass == result_diff_terms
+    with pytest.raises(TypeError, match="unsupported operand"):
+        prey_group_selection("omnivore", functional_group_list_instance)
 
 
 @pytest.mark.parametrize(

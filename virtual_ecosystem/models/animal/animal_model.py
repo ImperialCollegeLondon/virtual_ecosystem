@@ -1891,8 +1891,6 @@ class AnimalModel(
 
         cohort.prey_groups = prey_group_selection(
             cohort.functional_group.diet,
-            cohort.functional_group.adult_mass,
-            cohort.functional_group.prey_scaling,
             self.functional_groups,
         )
 

@@ -2998,15 +2998,10 @@ class TestAnimalModel:
 
         # Assertions on structure
         assert hasattr(predator_cohort_instance, "prey_groups")
-        assert isinstance(prey_groups, dict)
+        assert isinstance(prey_groups, set)
 
-        # Check all prey group entries are well formed
-        for group_name, mass_range in prey_groups.items():
-            assert isinstance(group_name, str)
-            assert isinstance(mass_range, tuple)
-            assert len(mass_range) == 2
-            assert all(isinstance(val, float) for val in mass_range)
-            assert 0.0 <= mass_range[0] <= mass_range[1]
+        # Entries are group names only; prey size is decided by the feeding window
+        assert all(isinstance(group_name, str) for group_name in prey_groups)
 
         # Check that known prey group names are included
         known_possible_prey = {
