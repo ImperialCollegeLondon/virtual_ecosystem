@@ -1041,7 +1041,7 @@ class AnimalCohort:
 
     @property
     def n_prey_mass_bins(self) -> int:
-        """Number of predator-specific prey mass bins (Madingley: 12)."""
+        """Number of predator-specific prey mass bins."""
         return int(4 * self.constants.N_sigma_opt_pred_prey)
 
     def _mass_bin(self, prey_mass: float) -> int:
