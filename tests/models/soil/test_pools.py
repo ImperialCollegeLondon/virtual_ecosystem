@@ -8,7 +8,7 @@ import pytest
 
 
 def test_calculate_all_pool_updates(
-    fixture_core_components, fixture_hydrology_constants, soil_pools_fixture
+    fixture_core_components, fixture_core_constants, soil_pools_fixture
 ):
     """Test that the two pool update functions work correctly."""
 
@@ -166,8 +166,8 @@ def test_calculate_all_pool_updates(
     delta_pools = soil_pools_fixture.calculate_all_pool_updates(
         delta_pools_ordered=pool_order,
         layer_structure=fixture_core_components.layer_structure,
-        soil_moisture_saturation=fixture_hydrology_constants.soil_moisture_saturation,
-        soil_moisture_residual=fixture_hydrology_constants.soil_moisture_residual,
+        soil_moisture_saturation=fixture_core_constants.soil_moisture_saturation,
+        soil_moisture_residual=fixture_core_constants.soil_moisture_residual,
         top_soil_layer_thickness=fixture_core_components.layer_structure.soil_layer_thickness[
             0
         ],
@@ -1177,7 +1177,7 @@ def test_calculate_rate_of_nitrification(
     dummy_carbon_data,
     fixture_core_components,
     fixture_soil_constants,
-    fixture_hydrology_constants,
+    fixture_core_constants,
 ):
     """Test that calculation of the rate of nitrification is correct."""
     from virtual_ecosystem.models.soil.pools import calculate_rate_of_nitrification
@@ -1187,7 +1187,7 @@ def test_calculate_rate_of_nitrification(
     ] / (
         fixture_core_components.layer_structure.soil_layer_thickness[0]
         * 1e3
-        * fixture_hydrology_constants.soil_moisture_saturation
+        * fixture_core_constants.soil_moisture_saturation
     )
 
     expected_rate = [1.83335539e-06, 3.03095957e-04, 1.93106767e-05, 1.71056181e-04]
@@ -1208,7 +1208,7 @@ def test_negative_nitrification_rate_impossible(
     dummy_carbon_data,
     fixture_core_components,
     fixture_soil_constants,
-    fixture_hydrology_constants,
+    fixture_core_constants,
 ):
     """Test that negative nitrification rates can't occur."""
     from virtual_ecosystem.models.soil.pools import calculate_rate_of_nitrification
@@ -1218,7 +1218,7 @@ def test_negative_nitrification_rate_impossible(
     ] / (
         fixture_core_components.layer_structure.soil_layer_thickness[0]
         * 1e3
-        * fixture_hydrology_constants.soil_moisture_saturation
+        * fixture_core_constants.soil_moisture_saturation
     )
     ammonium_data = dummy_carbon_data["soil_n_pool_ammonium"]
     ammonium_data[0] = -0.0001
@@ -1242,7 +1242,7 @@ def test_calculate_rate_of_denitrification(
     dummy_carbon_data,
     fixture_core_components,
     fixture_soil_constants,
-    fixture_hydrology_constants,
+    fixture_core_constants,
 ):
     """Test that calculation of the rate of denitrification is correct."""
 
@@ -1253,7 +1253,7 @@ def test_calculate_rate_of_denitrification(
     ] / (
         fixture_core_components.layer_structure.soil_layer_thickness[0]
         * 1e3
-        * fixture_hydrology_constants.soil_moisture_saturation
+        * fixture_core_constants.soil_moisture_saturation
     )
 
     expected_rate = [9.01399413e-04, 1.32810083e-03, 4.67630194e-05, 3.02424161e-04]
@@ -1274,7 +1274,7 @@ def test_negative_denitrification_rate_impossible(
     dummy_carbon_data,
     fixture_core_components,
     fixture_soil_constants,
-    fixture_hydrology_constants,
+    fixture_core_constants,
 ):
     """Test that negative denitrification rates can't occur."""
 
@@ -1285,7 +1285,7 @@ def test_negative_denitrification_rate_impossible(
     ] / (
         fixture_core_components.layer_structure.soil_layer_thickness[0]
         * 1e3
-        * fixture_hydrology_constants.soil_moisture_saturation
+        * fixture_core_constants.soil_moisture_saturation
     )
     nitrate_data = dummy_carbon_data["soil_n_pool_nitrate"]
     nitrate_data[1] = -0.0001

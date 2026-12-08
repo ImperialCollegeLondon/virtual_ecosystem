@@ -31,10 +31,6 @@ from virtual_ecosystem.core.data import Data
 from virtual_ecosystem.core.exceptions import InitialisationError
 from virtual_ecosystem.core.logger import LOGGER
 from virtual_ecosystem.core.model_config import CoreConfiguration, PyrealmConfig
-from virtual_ecosystem.models.hydrology.model_config import (
-    HydrologyConfiguration,
-    HydrologyConstants,
-)
 from virtual_ecosystem.models.palms.communities import PalmCommunities, PalmCommunity
 from virtual_ecosystem.models.palms.functional_types import get_flora_from_config
 from virtual_ecosystem.models.palms.model_config import (
@@ -217,7 +213,6 @@ class PalmsModel(
             PFT name.
         model_constants: Set of constants for the palms model.
         pyrealm_config: Configuration options to the pyrealm package.
-        hydrology_constants: Constants from the hydrology model.
         static: Boolean flag indicating if the model should run in static mode.
     """
 
@@ -230,7 +225,6 @@ class PalmsModel(
         cohort_data: pandas.DataFrame,
         model_constants: PalmsConstants = PalmsConstants(),
         pyrealm_config: PyrealmConfig = PyrealmConfig(),
-        hydrology_constants: HydrologyConstants = HydrologyConstants(),
         static: bool = False,
     ):
         """Palms init function.
@@ -300,8 +294,6 @@ class PalmsModel(
         """The downwelling radiation at the canopy top for the current time step."""
         self.subcanopy: Subcanopy
         """Representation of the subcanopy vegetation."""
-        self.hydrology_constants: HydrologyConstants
-        """Constants used by the Hydrology model."""
         self.soil_water_residual: float
         """Residual soil water limit for transpiration."""
         self.total_daily_water_demand: NDArray[np.floating]
@@ -327,7 +319,6 @@ class PalmsModel(
                 cohort_data=cohort_data,
                 model_constants=model_constants,
                 pyrealm_config=pyrealm_config,
-                hydrology_constants=hydrology_constants,
             )
 
     def _setup(
@@ -336,7 +327,6 @@ class PalmsModel(
         cohort_data: pandas.DataFrame,
         model_constants: PalmsConstants = PalmsConstants(),
         pyrealm_config: PyrealmConfig = PyrealmConfig(),
-        hydrology_constants: HydrologyConstants = HydrologyConstants(),
     ) -> None:
         """Setup implementation for the Palms Model.
 
@@ -346,7 +336,6 @@ class PalmsModel(
         # Set the instance attributes from the __init__ arguments
         self.flora = flora
         self.model_constants = model_constants
-        self.hydrology_constants = hydrology_constants
 
         # Adjust flora rates to timestep
         # TODO: This is kinda hacky because the Flora instances is a frozen dataclass,
@@ -573,7 +562,7 @@ class PalmsModel(
         self.soil_water_residual = (
             self.layer_structure.soil_layer_thickness[1]
             * 1000
-            * self.hydrology_constants.soil_moisture_residual
+            * self.core_constants.soil_moisture_residual
         ).item()
 
         # Run the community data exporter
@@ -613,10 +602,6 @@ class PalmsModel(
         core_configuration: CoreConfiguration = configuration.get_subconfiguration(
             "core", CoreConfiguration
         )
-        hydrology_configuration: HydrologyConfiguration = (
-            configuration.get_subconfiguration("hydrology", HydrologyConfiguration)
-        )
-
         # Generate the flora
         flora = get_flora_from_config(config=model_configuration)
 
@@ -651,7 +636,6 @@ class PalmsModel(
                 model_constants=model_configuration.constants,
                 exporter=exporter,
                 pyrealm_config=core_configuration.pyrealm,
-                hydrology_constants=hydrology_configuration.constants,
             )
         except Exception as excep:
             LOGGER.critical(f"Error creating palms model from configuration: {excep!s}")
@@ -1285,7 +1269,7 @@ class PalmsModel(
         saturated_storage = (
             self.layer_structure.soil_layer_thickness[1]
             * 1000
-            * self.hydrology_constants.soil_moisture_saturation
+            * self.core_constants.soil_moisture_saturation
         ).item()
 
         # Temporary hack: throttle uptake gradually over a broad soil-moisture range
