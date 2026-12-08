@@ -374,7 +374,7 @@ def test_check_precipitation_surface_raises_error():
         check_precipitation_surface(test_array)
 
 
-def test_calculate_effective_saturation(fixture_hydrology_constants):
+def test_calculate_effective_saturation(fixture_core_constants):
     """Test that the calculation the effective saturation works correctly."""
     from virtual_ecosystem.models.hydrology.hydrology_tools import (
         calculate_effective_saturation,
@@ -386,8 +386,8 @@ def test_calculate_effective_saturation(fixture_hydrology_constants):
 
     actual_sats = calculate_effective_saturation(
         soil_moisture=soil_moistures,
-        soil_moisture_saturation=fixture_hydrology_constants.soil_moisture_saturation,
-        soil_moisture_residual=fixture_hydrology_constants.soil_moisture_residual,
+        soil_moisture_saturation=fixture_core_constants.soil_moisture_saturation,
+        soil_moisture_residual=fixture_core_constants.soil_moisture_residual,
     )
 
     assert np.allclose(actual_sats, expected_sats)

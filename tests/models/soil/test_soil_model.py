@@ -31,7 +31,7 @@ def test_soil_model_initialization(
     dummy_carbon_data,
     fixture_soil_core_components,
     fixture_soil_constants,
-    fixture_hydrology_constants,
+    fixture_core_constants,
     functional_groups,
     enzyme_classes,
 ):
@@ -45,8 +45,8 @@ def test_soil_model_initialization(
         model_constants=fixture_soil_constants,
         microbial_groups=functional_groups,
         enzyme_classes=enzyme_classes,
-        soil_moisture_saturation=fixture_hydrology_constants.soil_moisture_saturation,
-        soil_moisture_residual=fixture_hydrology_constants.soil_moisture_residual,
+        soil_moisture_saturation=fixture_core_constants.soil_moisture_saturation,
+        soil_moisture_residual=fixture_core_constants.soil_moisture_residual,
     )
 
     # In cases where it passes then checks that the object has the right properties
@@ -66,7 +66,7 @@ def test_soil_model_initialization(
 def test_soil_model_initialization_no_data(
     caplog,
     fixture_soil_constants,
-    fixture_hydrology_constants,
+    fixture_core_constants,
     fixture_core_components,
     functional_groups,
     enzyme_classes,
@@ -89,8 +89,8 @@ def test_soil_model_initialization_no_data(
             model_constants=fixture_soil_constants,
             microbial_groups=functional_groups,
             enzyme_classes=enzyme_classes,
-            soil_moisture_saturation=fixture_hydrology_constants.soil_moisture_saturation,
-            soil_moisture_residual=fixture_hydrology_constants.soil_moisture_residual,
+            soil_moisture_saturation=fixture_core_constants.soil_moisture_saturation,
+            soil_moisture_residual=fixture_core_constants.soil_moisture_residual,
         )
 
     # Final check that expected logging entries are produced
@@ -112,7 +112,7 @@ def test_soil_model_initialization_bounds_error(
     dummy_carbon_data,
     fixture_core_components,
     fixture_soil_constants,
-    fixture_hydrology_constants,
+    fixture_core_constants,
     functional_groups,
     enzyme_classes,
 ):
@@ -132,8 +132,8 @@ def test_soil_model_initialization_bounds_error(
             model_constants=fixture_soil_constants,
             microbial_groups=functional_groups,
             enzyme_classes=enzyme_classes,
-            soil_moisture_saturation=fixture_hydrology_constants.soil_moisture_saturation,
-            soil_moisture_residual=fixture_hydrology_constants.soil_moisture_residual,
+            soil_moisture_saturation=fixture_core_constants.soil_moisture_saturation,
+            soil_moisture_residual=fixture_core_constants.soil_moisture_residual,
         )
 
     # Final check that expected logging entries are produced
@@ -150,7 +150,7 @@ def test_soil_model_all_pools_positive(
     dummy_carbon_data,
     fixture_core_components,
     fixture_soil_constants,
-    fixture_hydrology_constants,
+    fixture_core_constants,
     functional_groups,
     enzyme_classes,
 ):
@@ -164,8 +164,8 @@ def test_soil_model_all_pools_positive(
         model_constants=fixture_soil_constants,
         microbial_groups=functional_groups,
         enzyme_classes=enzyme_classes,
-        soil_moisture_saturation=fixture_hydrology_constants.soil_moisture_saturation,
-        soil_moisture_residual=fixture_hydrology_constants.soil_moisture_residual,
+        soil_moisture_saturation=fixture_core_constants.soil_moisture_saturation,
+        soil_moisture_residual=fixture_core_constants.soil_moisture_residual,
     )
 
     assert soil_model._all_pools_positive()
@@ -179,11 +179,16 @@ def test_soil_model_all_pools_positive(
 
 
 @pytest.mark.parametrize(
-    "cfg_string,solub_coeff,raises,expected_log_entries",
+    (
+        "cfg_string,solub_coeff,soil_moisture_saturation,soil_moisture_residual,"
+        "raises,expected_log_entries"
+    ),
     [
         pytest.param(
             "",
             0.005,
+            0.51,
+            0.175,
             does_not_raise(),
             (
                 (
@@ -198,6 +203,8 @@ def test_soil_model_all_pools_positive(
         pytest.param(
             "[soil.constants]\nsolubility_coefficient_labile_p = 0.05",
             0.05,
+            0.51,
+            0.175,
             does_not_raise(),
             (
                 (
@@ -209,6 +216,23 @@ def test_soil_model_all_pools_positive(
             ),
             id="modified_config_correct",
         ),
+        pytest.param(
+            "[core.constants]\nsoil_moisture_saturation = 0.7\n"
+            "soil_moisture_residual = 0.1",
+            0.005,
+            0.7,
+            0.1,
+            does_not_raise(),
+            (
+                (
+                    INFO,
+                    "Information required to initialise the soil model successfully "
+                    "extracted.",
+                ),
+                *POST_SETUP_LOG,
+            ),
+            id="modified_core_moisture_constants",
+        ),
     ],
 )
 def test_generate_soil_model(
@@ -217,6 +241,8 @@ def test_generate_soil_model(
     fixture_root_data_dir_path,
     cfg_string,
     solub_coeff,
+    soil_moisture_saturation,
+    soil_moisture_residual,
     raises,
     expected_log_entries,
 ):
@@ -255,6 +281,8 @@ def test_generate_soil_model(
             core_components=core_components,
         )
         assert model.model_constants.solubility_coefficient_labile_p == solub_coeff
+        assert model.soil_moisture_saturation == soil_moisture_saturation
+        assert model.soil_moisture_residual == soil_moisture_residual
 
     # Final check that expected logging entries are produced
     log_check(caplog, expected_log_entries)
@@ -984,7 +1012,6 @@ def test_construct_full_soil_model(
     fixture_core_constants,
     fixture_soil_constants,
     fixture_soil_model,
-    fixture_hydrology_constants,
     functional_groups,
     enzyme_classes,
     fungal_fruiting_body_decay_rate,
@@ -1218,8 +1245,8 @@ def test_construct_full_soil_model(
         functional_groups=functional_groups,
         enzyme_classes=enzyme_classes,
         core_constants=fixture_core_constants,
-        soil_moisture_saturation=fixture_hydrology_constants.soil_moisture_saturation,
-        soil_moisture_residual=fixture_hydrology_constants.soil_moisture_residual,
+        soil_moisture_saturation=fixture_core_constants.soil_moisture_saturation,
+        soil_moisture_residual=fixture_core_constants.soil_moisture_residual,
         top_soil_layer_thickness=fixture_core_components.layer_structure.soil_layer_thickness[
             0
         ],

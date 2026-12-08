@@ -151,6 +151,27 @@ class CoreConstants(Configuration):
     note that this assumes a dense canopy.
     """
 
+    soil_moisture_residual: float = 0.175
+    """Residual soil moisture, unitless.
+
+    The residual soil moisture refers to the water that remains in the soil after
+    prolonged drainage due to the force of gravity. It is the water that is tightly held
+    by soil particles and is not easily available for plant roots to extract. The value
+    is soil specific, the format here is volumentic relative water content (unitless,
+    between 0 and 1). Average value of different soil textures across tropical regions
+    :cite:p:`hodnett_marked_2002`.
+    """
+
+    soil_moisture_saturation: float = 0.51
+    """Soil moisture saturation, unitless.
+
+    Maximum amount of water a soil can hold when all its pores are completely filled
+    with water — that is, the soil is fully saturated and contains no air in the pore
+    spaces. Average value of different soil textures across tropical regions
+    :cite:p:`hodnett_marked_2002`
+    .
+    """
+
 
 class GridConfiguration(Configuration):
     """Grid configuration.

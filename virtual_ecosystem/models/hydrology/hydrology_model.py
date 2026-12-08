@@ -384,8 +384,8 @@ class HydrologyModel(
         )
         effective_saturation = hydrology_tools.calculate_effective_saturation(
             soil_moisture=soil_moisture_ini,
-            soil_moisture_saturation=self.model_constants.soil_moisture_saturation,
-            soil_moisture_residual=self.model_constants.soil_moisture_residual,
+            soil_moisture_saturation=self.core_constants.soil_moisture_saturation,
+            soil_moisture_residual=self.core_constants.soil_moisture_residual,
         )
         matric_potential = below_ground.calculate_matric_potential(
             effective_saturation=effective_saturation,
@@ -654,8 +654,8 @@ class HydrologyModel(
             seed=seed,
             layer_structure=self.layer_structure,
             soil_layer_thickness_mm=self.soil_layer_thickness_mm,
-            soil_moisture_saturation=self.model_constants.soil_moisture_saturation,
-            soil_moisture_residual=self.model_constants.soil_moisture_residual,
+            soil_moisture_saturation=self.core_constants.soil_moisture_saturation,
+            soil_moisture_residual=self.core_constants.soil_moisture_residual,
             p_wet_wet=self.p_wet_wet,
             p_wet_dry=self.p_wet_dry,
             temperature_threshold_snow=self.model_constants.temperature_threshold_snow,
@@ -852,8 +852,8 @@ class HydrologyModel(
                 ),
                 soil_layer_thickness=self.soil_layer_thickness_mm / 1000.0,
                 soil_layer_depth=self.layer_structure.soil_layer_depths,
-                soil_moisture_saturation=self.model_constants.soil_moisture_saturation,
-                soil_moisture_residual=self.model_constants.soil_moisture_residual,
+                soil_moisture_saturation=self.core_constants.soil_moisture_saturation,
+                soil_moisture_residual=self.core_constants.soil_moisture_residual,
                 saturated_hydraulic_conductivity=self.saturated_hydraulic_conductivity,
                 air_entry_potential_inverse=(
                     self.model_constants.air_entry_potential_inverse
@@ -914,7 +914,7 @@ class HydrologyModel(
             )
             top_soil_moisture_vol = np.minimum(
                 top_soil_moisture_vol,
-                self.model_constants.soil_moisture_saturation,
+                self.core_constants.soil_moisture_saturation,
             )
 
             soil_evaporation = above_ground.calculate_soil_evaporation(
@@ -922,8 +922,8 @@ class HydrologyModel(
                 relative_humidity=hydro_input["surface_humidity"],
                 atmospheric_pressure=hydro_input["surface_pressure"],
                 soil_moisture=top_soil_moisture_vol,
-                soil_moisture_residual=self.model_constants.soil_moisture_residual,
-                soil_moisture_saturation=self.model_constants.soil_moisture_saturation,
+                soil_moisture_residual=self.core_constants.soil_moisture_residual,
+                soil_moisture_saturation=self.core_constants.soil_moisture_saturation,
                 leaf_area_index=hydro_input["leaf_area_index_sum"],
                 wind_speed_surface=hydro_input["surface_wind_speed"],
                 density_air=self.data["density_air"][
@@ -987,10 +987,10 @@ class HydrologyModel(
                 soil_layer_thickness=self.soil_layer_thickness_mm / 1000.0,  # m
                 soil_layer_depth=self.layer_structure.soil_layer_depths,  # m, negative
                 soil_moisture_saturation=(
-                    self.model_constants.soil_moisture_saturation
+                    self.core_constants.soil_moisture_saturation
                 ),  # vol
                 soil_moisture_residual=(
-                    self.model_constants.soil_moisture_residual
+                    self.core_constants.soil_moisture_residual
                 ),  # vol
                 saturated_hydraulic_conductivity=self.saturated_hydraulic_conductivity,
                 air_entry_potential_inverse=(
@@ -1038,11 +1038,11 @@ class HydrologyModel(
                 transpiration=hydro_input["current_transpiration"],  # mm
                 subsurface_stormflow=subsurface_stormflow_potential,  # mm
                 soil_moisture_saturation=(  # mm
-                    self.model_constants.soil_moisture_saturation
+                    self.core_constants.soil_moisture_saturation
                     * self.soil_layer_thickness_mm
                 ),
                 soil_moisture_residual=(  # mm
-                    self.model_constants.soil_moisture_residual
+                    self.core_constants.soil_moisture_residual
                     * self.soil_layer_thickness_mm
                 ),
             )
@@ -1076,8 +1076,8 @@ class HydrologyModel(
             # Recalculate matric potential based on updated soil moisture
             effective_saturation_new = hydrology_tools.calculate_effective_saturation(
                 soil_moisture=soil_moisture_updated / self.soil_layer_thickness_mm,
-                soil_moisture_saturation=self.model_constants.soil_moisture_saturation,
-                soil_moisture_residual=self.model_constants.soil_moisture_residual,
+                soil_moisture_saturation=self.core_constants.soil_moisture_saturation,
+                soil_moisture_residual=self.core_constants.soil_moisture_residual,
             )
 
             matric_potential_updated = below_ground.calculate_matric_potential(
