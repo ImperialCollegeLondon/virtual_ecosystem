@@ -577,7 +577,7 @@ def test_PlantsModel_apply_water_limitation(fxt_plants_model, tricky_plant_cohor
     saturated_storage = (
         fxt_plants_model.layer_structure.soil_layer_thickness[1]
         * 1000
-        * fxt_plants_model.hydrology_constants.soil_moisture_saturation
+        * fxt_plants_model.core_constants.soil_moisture_saturation
     )
     fxt_plants_model.data["soil_moisture"][root_layer, :] = (
         fxt_plants_model.soil_water_residual
