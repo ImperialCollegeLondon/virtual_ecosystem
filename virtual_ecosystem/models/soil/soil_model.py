@@ -34,9 +34,6 @@ from virtual_ecosystem.core.data import Data
 from virtual_ecosystem.core.exceptions import InitialisationError
 from virtual_ecosystem.core.logger import LOGGER
 from virtual_ecosystem.core.model_config import CoreConstants
-from virtual_ecosystem.models.hydrology.model_config import (
-    HydrologyConfiguration,
-)
 from virtual_ecosystem.models.litter.env_factors import (
     average_abiotic_environment_over_microbially_active_layers,
 )
@@ -313,10 +310,6 @@ class SoilModel(
         soil_configuration: SoilConfiguration = configuration.get_subconfiguration(
             "soil", SoilConfiguration
         )
-        hydrology_configuration: HydrologyConfiguration = (
-            configuration.get_subconfiguration("hydrology", HydrologyConfiguration)
-        )
-
         LOGGER.info(
             "Information required to initialise the soil model successfully extracted."
         )
@@ -338,8 +331,8 @@ class SoilModel(
             model_constants=soil_configuration.constants,
             microbial_groups=microbial_groups,
             enzyme_classes=enzyme_classes,
-            soil_moisture_saturation=hydrology_configuration.constants.soil_moisture_saturation,
-            soil_moisture_residual=hydrology_configuration.constants.soil_moisture_residual,
+            soil_moisture_saturation=core_components.core_constants.soil_moisture_saturation,
+            soil_moisture_residual=core_components.core_constants.soil_moisture_residual,
         )
 
     def spinup(self) -> None:
