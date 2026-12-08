@@ -1769,7 +1769,7 @@ class TestAnimalCohort:
             ),
             pytest.param(
                 [(50.0,), (100.0,)],
-                {5: 0.001, 6: 0.002},
+                {("prey_group", 5): 0.001, ("prey_group", 6): 0.002},
                 None,  # built from cohort ids in test body
                 12.0,  # two prey, each H_i_j(2.0) * k_i_j(3.0) = 6.0
                 id="two_prey_sums_handling_time",
@@ -1796,6 +1796,7 @@ class TestAnimalCohort:
         for i, (mass,) in enumerate(cohort_specs):
             prey = mocker.Mock()
             prey.mass_current = mass
+            prey.functional_group.name = "prey_group"
             animal_list.append(prey)
             prey_bins[id(prey)] = i + 5
 
@@ -1816,7 +1817,7 @@ class TestAnimalCohort:
             "virtual_ecosystem.models.animal.animal_cohorts.sf.H_i_j",
             return_value=2.0,
         )
-        mocker.patch(
+        mock_k = mocker.patch(
             "virtual_ecosystem.models.animal.animal_cohorts.sf.k_i_j",
             return_value=3.0,
         )
@@ -1826,6 +1827,10 @@ class TestAnimalCohort:
         )
 
         assert result == pytest.approx(expected)
+        # Each prey's Theta is its own (group, bin) density
+        assert [call.args[3] for call in mock_k.call_args_list] == [
+            bin_densities[("prey_group", prey_bins[id(prey)])] for prey in animal_list
+        ]
 
     def test_calculate_total_handling_time_for_predation_uses_precomputed_values(
         self,
@@ -1864,7 +1869,7 @@ class TestAnimalCohort:
         )
 
         predator_cohort_instance.calculate_total_handling_time_for_predation(
-            [prey], {id(prey): 5}, {5: 0.001}, {id(prey): 5000.0}
+            [prey], {id(prey): 5}, {("prey_group", 5): 0.001}, {id(prey): 5000.0}
         )
 
         mock_territory.assert_not_called()
@@ -1882,6 +1887,7 @@ class TestAnimalCohort:
         """
         prey = mocker.Mock()
         prey.mass_current = 50.0
+        prey.functional_group.name = "prey_group"
 
         mocker.patch(
             "virtual_ecosystem.models.animal.animal_cohorts.sf.w_bar_i_j",
@@ -1931,7 +1937,8 @@ class TestAnimalCohort:
         target = mocker.Mock()
         target.mass_current = 50.0
         target.individuals = n_target
-        bin_densities = {5: 0.001}
+        target.functional_group.name = "prey_group"
+        bin_densities = {("prey_group", 5): 0.001}
 
         mock_mass_bin = mocker.patch.object(predator_cohort_instance, "_mass_bin")
         mocker.patch(
@@ -1959,7 +1966,7 @@ class TestAnimalCohort:
         else:
             # N_i=10, k=4.0, H=1.0, N_target=10 → 10 * (4/(1+1)) * (1/10) = 2.0
             assert result == pytest.approx(2.0)
-            # The density used is the one in the target's own bin (bin 5)
+            # The density used is the target's own group in its own bin
             mock_consumed.assert_called_once_with(0.8, n_target, 0.001, 5000.0)
 
     def test_F_i_j_individual_does_not_draw_theta(
@@ -1994,7 +2001,9 @@ class TestAnimalCohort:
             return_value=4.0,
         )
 
-        predator_cohort_instance.F_i_j_individual(target, 5000.0, 5, {5: 0.001}, 1.0)
+        predator_cohort_instance.F_i_j_individual(
+            target, 5000.0, 5, {("prey_group", 5): 0.001}, 1.0
+        )
 
         mock_draw.assert_not_called()
 
@@ -2028,7 +2037,7 @@ class TestAnimalCohort:
         prey.individuals = individuals
 
         dt_days = 8.0
-        bin_densities = {5: 0.001}
+        bin_densities = {("prey_group", 5): 0.001}
 
         mocker.patch.object(
             predator_cohort_instance, "F_i_j_individual", return_value=F_value
@@ -2057,7 +2066,7 @@ class TestAnimalCohort:
         prey.mass_current = 10.0
         prey.individuals = 5
 
-        bin_densities = {5: 0.001}
+        bin_densities = {("prey_group", 5): 0.001}
 
         mock_F = mocker.patch.object(
             predator_cohort_instance, "F_i_j_individual", return_value=0.05
@@ -2217,7 +2226,7 @@ class TestAnimalCohort:
         mocker.patch.object(
             predator_cohort_instance,
             "_build_prey_bin_densities",
-            return_value={5: 0.001},
+            return_value={("prey_group", 5): 0.001},
         )
         mocker.patch.object(
             predator_cohort_instance,
@@ -2299,7 +2308,7 @@ class TestAnimalCohort:
         mock_bin_densities = mocker.patch.object(
             predator_cohort_instance,
             "_build_prey_bin_densities",
-            return_value={5: 0.001},
+            return_value={("prey_group", 5): 0.001},
         )
         mock_handling = mocker.patch.object(
             predator_cohort_instance,
@@ -2323,7 +2332,7 @@ class TestAnimalCohort:
         assert mock_intersection.call_count == 2
         mock_bin_densities.assert_called_once_with([prey_a, prey_b], expected_bins)
         mock_handling.assert_called_once_with(
-            [prey_a, prey_b], expected_bins, {5: 0.001}, expected_areas
+            [prey_a, prey_b], expected_bins, {("prey_group", 5): 0.001}, expected_areas
         )
         # Each prey's own precomputed bin reaches the consumption calculation
         assert [call.args[3] for call in mock_consumed.call_args_list] == [6, 6]
@@ -3297,7 +3306,7 @@ class TestAnimalCohort:
         )
 
         result = predator_cohort_instance.calculate_consumed_mass_predation(
-            prey, 0.5, 5000.0, 5, {5: 0.001}, 1.0
+            prey, 0.5, 5000.0, 5, {("prey_group", 5): 0.001}, 1.0
         )
 
         assert result == pytest.approx(1.392920235749422, rel=1e-9)
@@ -4563,13 +4572,14 @@ class TestAnimalCohort:
     def test_build_prey_bin_densities_single_cohort(
         self, predator_cohort_instance, mocker
     ):
-        """Test that a single cohort produces one bin entry with correct density.
+        """Test that a single cohort produces one (group, bin) entry.
 
         Density is individuals / cell_area_ha (native individuals/ha). With
         cell_area=10000 m^2 (1 ha) and individuals=10, expected density is 10.0.
         """
         prey = mocker.Mock()
         prey.mass_current = 50.0
+        prey.functional_group.name = "prey_group"
         prey.individuals = 10
 
         result = predator_cohort_instance._build_prey_bin_densities(
@@ -4577,7 +4587,7 @@ class TestAnimalCohort:
         )
 
         cell_area_ha = predator_cohort_instance.grid.cell_area / 10000.0
-        assert result == {5: pytest.approx(10 / cell_area_ha)}
+        assert result == {("prey_group", 5): pytest.approx(10 / cell_area_ha)}
 
     def test_build_prey_bin_densities_two_cohorts_different_bins(
         self, predator_cohort_instance, mocker
@@ -4585,10 +4595,12 @@ class TestAnimalCohort:
         """Test that cohorts in different bins produce separate entries."""
         prey_a = mocker.Mock()
         prey_a.mass_current = 50.0
+        prey_a.functional_group.name = "prey_group"
         prey_a.individuals = 10
 
         prey_b = mocker.Mock()
         prey_b.mass_current = 500.0
+        prey_b.functional_group.name = "prey_group"
         prey_b.individuals = 20
 
         result = predator_cohort_instance._build_prey_bin_densities(
@@ -4597,20 +4609,22 @@ class TestAnimalCohort:
 
         cell_area_ha = predator_cohort_instance.grid.cell_area / 10000.0
         assert result == {
-            5: pytest.approx(10 / cell_area_ha),
-            7: pytest.approx(20 / cell_area_ha),
+            ("prey_group", 5): pytest.approx(10 / cell_area_ha),
+            ("prey_group", 7): pytest.approx(20 / cell_area_ha),
         }
 
     def test_build_prey_bin_densities_two_cohorts_same_bin(
         self, predator_cohort_instance, mocker
     ):
-        """Test that cohorts in the same bin have their densities summed."""
+        """Test that cohorts of the same group in the same bin are summed."""
         prey_a = mocker.Mock()
         prey_a.mass_current = 50.0
+        prey_a.functional_group.name = "prey_group"
         prey_a.individuals = 10
 
         prey_b = mocker.Mock()
         prey_b.mass_current = 55.0
+        prey_b.functional_group.name = "prey_group"
         prey_b.individuals = 30
 
         result = predator_cohort_instance._build_prey_bin_densities(
@@ -4618,7 +4632,7 @@ class TestAnimalCohort:
         )
 
         cell_area_ha = predator_cohort_instance.grid.cell_area / 10000.0
-        assert result == {5: pytest.approx(40 / cell_area_ha)}
+        assert result == {("prey_group", 5): pytest.approx(40 / cell_area_ha)}
 
     def test_build_prey_bin_densities_uses_precomputed_bins(
         self, predator_cohort_instance, mocker
@@ -4626,10 +4640,12 @@ class TestAnimalCohort:
         """Test that the precomputed prey bins are used and never recomputed."""
         prey_a = mocker.Mock()
         prey_a.mass_current = 50.0
+        prey_a.functional_group.name = "prey_group"
         prey_a.individuals = 10
 
         prey_b = mocker.Mock()
         prey_b.mass_current = 200.0
+        prey_b.functional_group.name = "prey_group"
         prey_b.individuals = 5
 
         mock_mass_bin = mocker.patch.object(predator_cohort_instance, "_mass_bin")
@@ -4641,7 +4657,7 @@ class TestAnimalCohort:
 
         mock_mass_bin.assert_not_called()
         mock_prey_bin.assert_not_called()
-        assert set(result) == {5, 6}
+        assert set(result) == {("prey_group", 5), ("prey_group", 6)}
 
     @pytest.mark.parametrize(
         "cohort_type, temperature, diurnal_temp_range, annual_mean_temp,"
@@ -5768,7 +5784,9 @@ class TestWetBodyMass:
             predator, "get_territory_intersection", return_value=(set(), 5000.0)
         )
         mocker.patch.object(
-            predator, "_build_prey_bin_densities", return_value={5: 0.001}
+            predator,
+            "_build_prey_bin_densities",
+            return_value={("prey_group", 5): 0.001},
         )
         mocker.patch.object(
             predator,
@@ -6249,7 +6267,7 @@ class TestPredationKernel:
             "virtual_ecosystem.models.animal.animal_cohorts.sf.w_bar_i_j",
             return_value=0.5,
         )
-        predator.F_i_j_individual(target, 5000.0, 5, {5: 0.001}, 1.0)
+        predator.F_i_j_individual(target, 5000.0, 5, {("prey_group", 5): 0.001}, 1.0)
 
         mock_w_bar.assert_called_once_with(predator.mass_current, 50.0, 0.0731, 1.3)
 
@@ -6269,7 +6287,7 @@ class TestPredationKernel:
             return_value=0.5,
         )
         predator.calculate_total_handling_time_for_predation(
-            [prey], {id(prey): 5}, {5: 0.001}, {id(prey): 5000.0}
+            [prey], {id(prey): 5}, {("prey_group", 5): 0.001}, {id(prey): 5000.0}
         )
 
         mock_w_bar.assert_called_once_with(predator.mass_current, 50.0, 0.0731, 1.3)
@@ -6357,6 +6375,9 @@ class TestPreyWindow:
 
         prey = mocker.MagicMock(spec=AnimalCohort)
         prey.id = uuid.uuid4()
+        # functional_group is an instance attribute, so the spec does not provide it
+        prey.functional_group = mocker.Mock()
+        prey.functional_group.name = "prey_group"
         prey.mass_current = 100.0 * 0.1 * exp(z)
         prey.individuals = individuals
         prey.get_eaten.return_value = {"C": 1.0, "N": 0.1, "P": 0.01}
@@ -6458,7 +6479,7 @@ class TestPreyWindow:
 
         mock_intersection.assert_called_once_with(inside)
         assert spy_densities.call_args.args[0] == [inside]
-        assert spy_densities.spy_return.keys() == {6}
+        assert spy_densities.spy_return.keys() == {("prey_group", 6)}
         assert spy_handling.call_args.args[0] == [inside]
         inside.get_eaten.assert_called_once()
         below.get_eaten.assert_not_called()
@@ -6539,3 +6560,184 @@ class TestPreyWindow:
 
         predator.theta_opt = 0.1
         assert predator._prey_bin(prey) is None
+
+
+class TestPerGroupTheta:
+    """Tests for prey density (Theta) kept per prey functional group.
+
+    Madingley stores BinnedPreyDensities[functionalGroup, bin], and each prey
+    cohort's encounter term uses only its own group's density in its own bin
+    (TRevisedPredation.cs). Prey of two groups in the same bin therefore do not
+    raise each other's attack rate.
+    """
+
+    @staticmethod
+    def _prey(mocker, group, individuals, mass=50.0):
+        """Return a mock prey cohort of the named group."""
+        prey = mocker.Mock()
+        prey.functional_group.name = group
+        prey.individuals = individuals
+        prey.mass_current = mass
+        return prey
+
+    def test_same_bin_different_groups_kept_separate(
+        self, mocker, predator_cohort_instance
+    ):
+        """Test two groups in one bin get separate densities that sum to the total.
+
+        Group A has 10 + 20 individuals and group B has 30, all in bin 5. Each
+        group's density is its own individuals per hectare; together they equal
+        the single pooled density VE used before.
+        """
+        a1 = self._prey(mocker, "group_a", 10)
+        a2 = self._prey(mocker, "group_a", 20)
+        b1 = self._prey(mocker, "group_b", 30)
+        prey_bins = {id(a1): 5, id(a2): 5, id(b1): 5}
+
+        result = predator_cohort_instance._build_prey_bin_densities(
+            [a1, a2, b1], prey_bins
+        )
+
+        cell_area_ha = predator_cohort_instance.grid.cell_area / 10000.0
+        assert result == {
+            ("group_a", 5): pytest.approx(30 / cell_area_ha, rel=1e-12, abs=0.0),
+            ("group_b", 5): pytest.approx(30 / cell_area_ha, rel=1e-12, abs=0.0),
+        }
+        assert sum(result.values()) == pytest.approx(
+            60 / cell_area_ha, rel=1e-12, abs=0.0
+        )
+
+    @pytest.mark.parametrize(
+        "target_group, expected_theta",
+        [
+            pytest.param("group_a", 0.001, id="group_a_uses_own_density"),
+            pytest.param("group_b", 0.004, id="group_b_uses_own_density"),
+        ],
+    )
+    def test_F_uses_own_group_density(
+        self, mocker, predator_cohort_instance, target_group, expected_theta
+    ):
+        """Test F_i_j_individual uses the target's own group density in its bin."""
+        predator = predator_cohort_instance
+        target = self._prey(mocker, target_group, 10)
+        bin_densities = {("group_a", 5): 0.001, ("group_b", 5): 0.004}
+
+        mocker.patch(
+            "virtual_ecosystem.models.animal.animal_cohorts.sf.w_bar_i_j",
+            return_value=0.5,
+        )
+        mocker.patch.object(
+            predator, "calculate_predation_search_rate", return_value=0.8
+        )
+        mock_consumed = mocker.patch.object(
+            predator, "calculate_potential_prey_consumed", return_value=4.0
+        )
+
+        predator.F_i_j_individual(target, 5000.0, 5, bin_densities, 1.0)
+
+        mock_consumed.assert_called_once_with(0.8, 10, expected_theta, 5000.0)
+
+    def test_handling_time_uses_own_group_density(
+        self, mocker, predator_cohort_instance
+    ):
+        """Test each prey's handling-time term uses its own group's density."""
+        predator = predator_cohort_instance
+        prey_a = self._prey(mocker, "group_a", 10)
+        prey_b = self._prey(mocker, "group_b", 10)
+        bin_densities = {("group_a", 5): 0.001, ("group_b", 5): 0.004}
+
+        for name, value in (("w_bar_i_j", 0.5), ("alpha_i_j", 0.8), ("H_i_j", 2.0)):
+            mocker.patch(
+                f"virtual_ecosystem.models.animal.animal_cohorts.sf.{name}",
+                return_value=value,
+            )
+        mock_k = mocker.patch(
+            "virtual_ecosystem.models.animal.animal_cohorts.sf.k_i_j",
+            return_value=3.0,
+        )
+
+        predator.calculate_total_handling_time_for_predation(
+            [prey_a, prey_b],
+            {id(prey_a): 5, id(prey_b): 5},
+            bin_densities,
+            {id(prey_a): 5000.0, id(prey_b): 5000.0},
+        )
+
+        assert [call.args[3] for call in mock_k.call_args_list] == [0.001, 0.004]
+
+    def test_group_missing_from_densities_gets_zero(
+        self, mocker, predator_cohort_instance
+    ):
+        """Test a prey whose group has no entry in its bin gets Theta = 0.
+
+        Another group's density in the same bin must not be used.
+        """
+        predator = predator_cohort_instance
+        target = self._prey(mocker, "group_b", 10)
+
+        mocker.patch(
+            "virtual_ecosystem.models.animal.animal_cohorts.sf.w_bar_i_j",
+            return_value=0.5,
+        )
+        mocker.patch.object(
+            predator, "calculate_predation_search_rate", return_value=0.8
+        )
+        mock_consumed = mocker.patch.object(
+            predator, "calculate_potential_prey_consumed", return_value=0.0
+        )
+
+        predator.F_i_j_individual(target, 5000.0, 5, {("group_a", 5): 0.001}, 1.0)
+
+        assert mock_consumed.call_args.args[2] == 0.0
+
+    def test_delta_mass_predation_per_group_theta_end_to_end(
+        self, mocker, predator_cohort_instance
+    ):
+        """Test each prey's encounter term gets its own group's Theta.
+
+        Uses the real window, bins, densities, handling time and F. Two groups share
+        bin 6: group A with 10 + 20 individuals and group B with 50. Every group A
+        prey must see Theta = 30 / ha and every group B prey Theta = 50 / ha, never
+        the pooled 80 / ha.
+        """
+        from virtual_ecosystem.models.animal.animal_cohorts import AnimalCohort
+        from virtual_ecosystem.models.animal.cnp import CNP
+
+        predator = predator_cohort_instance
+        proportions = predator.cnp_proportions
+        predator.mass_cnp = CNP(
+            C=100.0 * proportions["C"],
+            N=100.0 * proportions["N"],
+            P=100.0 * proportions["P"],
+        )
+        predator.theta_opt = 0.1
+
+        def prey(group, individuals):
+            cohort = mocker.MagicMock(spec=AnimalCohort)
+            cohort.id = uuid.uuid4()
+            # functional_group is an instance attribute, so the spec lacks it
+            cohort.functional_group = mocker.Mock()
+            cohort.functional_group.name = group
+            cohort.individuals = individuals
+            cohort.mass_current = 100.0 * 0.1 * exp(0.175)  # mid-bin 6
+            cohort.get_eaten.return_value = {"C": 0.0, "N": 0.0, "P": 0.0}
+            return cohort
+
+        a1, a2, b1 = prey("group_a", 10), prey("group_a", 20), prey("group_b", 50)
+        mocker.patch.object(
+            predator, "get_territory_intersection", return_value=(set(), 5000.0)
+        )
+        spy_consumed = mocker.spy(predator, "calculate_potential_prey_consumed")
+
+        # adjusted_dt is a float number of days (real consumption runs here)
+        predator.delta_mass_predation([a1, a2, b1], {1: []}, 1.0)
+
+        cell_area_ha = predator.grid.cell_area / 10000.0
+        theta_by_n_prey = {
+            call.args[1]: call.args[2] for call in spy_consumed.call_args_list
+        }
+        assert theta_by_n_prey == {
+            10: pytest.approx(30 / cell_area_ha, rel=1e-12, abs=0.0),
+            20: pytest.approx(30 / cell_area_ha, rel=1e-12, abs=0.0),
+            50: pytest.approx(50 / cell_area_ha, rel=1e-12, abs=0.0),
+        }
