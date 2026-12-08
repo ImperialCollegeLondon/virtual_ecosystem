@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 import uuid
 from _collections_abc import Callable, Mapping
-from math import ceil, exp, log, sqrt
+from math import ceil, exp, floor, log, sqrt
 from typing import Literal, TypeVar, cast
 
 from numpy import mean, timedelta64
@@ -858,7 +858,19 @@ class AnimalCohort:
     ) -> dict[str, float]:
         """Handles predation, removing individuals and distributing biomass.
 
-        TODO: does mechanical efficiency need to be moved? not sure
+        Madingley removes the expected (fractional) abundance eaten from the prey
+        cohort. VE cohorts hold whole individuals, so the expected kill
+        ``x = potential_consumed_mass / individual_mass`` (capped at the cohort's
+        individuals) is rounded stochastically: ``floor(x)`` individuals die, plus
+        one more with probability ``x - floor(x)``, drawn from this cohort's
+        generator. The mean kill is therefore ``x``, as in Madingley, and no random
+        draw is made when ``x`` is a whole number.
+
+        The predator ingests the mechanically usable fraction of all the mass
+        killed, and the rest goes to the carcass pools. Basing ingestion on the mass
+        killed, not on the request, keeps the predator's expected ingestion equal to
+        its request under stochastic rounding. The mechanical-efficiency carcass
+        split is a VE addition: Madingley has no carcass from predation.
 
         Args:
             potential_consumed_mass: The mass intended to be consumed by the predator.
@@ -869,29 +881,43 @@ class AnimalCohort:
         Returns:
             A dictionary of the actual mass consumed by the predator in stoichiometric
               terms.
+
+        Raises:
+            ValueError: If the prey cohort's mass is not positive, or if
+              ``potential_consumed_mass`` is negative.
         """
 
         # Ensure the prey has nonzero body mass
         if self.mass_current <= 0:
             raise ValueError("Prey cohort mass must be greater than zero.")
+        if potential_consumed_mass < 0:
+            raise ValueError("potential_consumed_mass must not be negative.")
 
         # Compute the mass of a single individual
         individual_mass = self.mass_current
 
-        # Compute the maximum individuals that could be killed
-        max_individuals_killed = ceil(potential_consumed_mass / individual_mass)
-        actual_individuals_killed = min(max_individuals_killed, self.individuals)
+        # Expected number of individuals killed (Madingley's fractional abundance
+        # eaten), capped at the number available
+        expected_kills = min(
+            potential_consumed_mass / individual_mass, self.individuals
+        )
+
+        # Stochastic rounding: kill floor(x), plus one more with probability equal to
+        # the fractional part, so the mean kill equals x. Whole numbers need no draw.
+        whole_kills = floor(expected_kills)
+        fraction = expected_kills - whole_kills
+        extra_kill = fraction > 0.0 and self.rng.random() < fraction
+        actual_individuals_killed = whole_kills + int(extra_kill)
 
         # Compute total mass killed
         actual_mass_killed = actual_individuals_killed * individual_mass
 
-        # Compute the actual mass that can be consumed, given predator's efficiency
-        actual_mass_consumed = min(actual_mass_killed, potential_consumed_mass)
+        # The predator ingests the mechanically usable fraction of everything killed
         consumed_mass_after_efficiency = (
-            actual_mass_consumed * predator.functional_group.mechanical_efficiency
+            actual_mass_killed * predator.functional_group.mechanical_efficiency
         )
 
-        # Compute the carcass mass (mass that is not consumed)
+        # The rest of the killed mass becomes carcass (VE addition)
         carcass_mass_total = actual_mass_killed - consumed_mass_after_efficiency
 
         # Convert consumed mass to stoichiometric proportions

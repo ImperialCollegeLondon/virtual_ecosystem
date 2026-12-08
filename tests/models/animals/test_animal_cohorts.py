@@ -1067,9 +1067,10 @@ class TestAnimalCohort:
         total_mass_killed = (
             initial_individuals - expected_remaining_individuals
         ) * individual_mass
-        expected_mass_consumed = (
-            min(total_mass_killed, potential_consumed_mass) * mechanical_efficiency
-        )
+        # The predator ingests the mechanically usable fraction of all mass killed,
+        # whatever it requested (requests here are whole individuals, so the kill is
+        # deterministic)
+        expected_mass_consumed = total_mass_killed * mechanical_efficiency
 
         # **Fix: Adjust for correct stoichiometry (C, N, P)**
         expected_carcass_mass_c = (
@@ -6741,3 +6742,163 @@ class TestPerGroupTheta:
             20: pytest.approx(30 / cell_area_ha, rel=1e-12, abs=0.0),
             50: pytest.approx(50 / cell_area_ha, rel=1e-12, abs=0.0),
         }
+
+
+class TestStochasticKills:
+    """Tests for stochastic rounding of kills in get_eaten.
+
+    Madingley subtracts the expected (fractional) abundance eaten. VE kills whole
+    individuals: floor(x), plus one more with probability x - floor(x), so the mean
+    kill equals Madingley's. The predator ingests mechanical_efficiency times the
+    mass killed and the rest becomes carcass (a VE addition).
+
+    Prey are 16 kg wet each (2 kg CNP at wet_per_cnp = 8), 10 individuals. The
+    predator's mechanical efficiency is 0.5, so each individual killed gives 1 kg
+    CNP to the predator and 1 kg CNP to the carcass pool.
+    """
+
+    PREY_MASS = 16.0
+    CNP_PER_PREY = 2.0
+    MECH_EFF = 0.5
+
+    @pytest.fixture
+    def setup(self, mocker, wet_cohort_factory):
+        """Return a prey cohort, a mock predator and the prey's carcass pool."""
+        from virtual_ecosystem.models.animal.cnp import CNP
+        from virtual_ecosystem.models.animal.decay import CarcassPool
+
+        prey = wet_cohort_factory(mass=self.PREY_MASS, individuals=10)
+        predator = mocker.Mock()
+        predator.functional_group.mechanical_efficiency = self.MECH_EFF
+        pool = CarcassPool(
+            scavengeable_cnp=CNP(0.0, 0.0, 0.0), decomposed_cnp=CNP(0.0, 0.0, 0.0)
+        )
+        mocker.patch.object(
+            prey, "find_intersecting_carcass_pools", return_value=[pool]
+        )
+        return prey, predator, pool
+
+    @staticmethod
+    def _carcass_total(pool) -> float:
+        """Return the total CNP mass held in a carcass pool."""
+        return pool.scavengeable_cnp.total + pool.decomposed_cnp.total
+
+    @pytest.mark.parametrize(
+        "draw, expected_kills",
+        [
+            pytest.param(0.1, 1, id="draw_below_fraction_kills_one"),
+            pytest.param(0.2999, 1, id="draw_just_below_fraction_kills_one"),
+            pytest.param(0.3, 0, id="draw_equal_to_fraction_kills_none"),
+            pytest.param(0.9, 0, id="draw_above_fraction_kills_none"),
+        ],
+    )
+    def test_fractional_request_rounds_by_draw(
+        self, mocker, setup, draw, expected_kills
+    ):
+        """Test a request for 0.3 individuals kills 1 or 0, set by the draw.
+
+        It is never forced up to one, as ceil used to do. The predator ingests the
+        usable fraction of the mass actually killed: 1 kg CNP for one kill, not
+        0.3 of it.
+        """
+        prey, predator, _ = setup
+        prey.rng = mocker.Mock()
+        prey.rng.random.return_value = draw
+
+        consumed = prey.get_eaten(0.3 * self.PREY_MASS, predator, {})
+
+        prey.rng.random.assert_called_once()
+        assert prey.individuals == 10 - expected_kills
+        expected_ingested = expected_kills * self.CNP_PER_PREY * self.MECH_EFF
+        assert sum(consumed.values()) == pytest.approx(
+            expected_ingested, rel=1e-12, abs=1e-15
+        )
+
+    @pytest.mark.parametrize(
+        "request_individuals, expected_kills",
+        [
+            pytest.param(0.0, 0, id="zero_request"),
+            pytest.param(2.0, 2, id="whole_number"),
+            pytest.param(10.0, 10, id="whole_cohort"),
+            pytest.param(10.5, 10, id="fractional_above_cohort_is_capped"),
+            pytest.param(15.0, 10, id="above_cohort_is_capped"),
+        ],
+    )
+    def test_whole_or_capped_request_makes_no_draw(
+        self, mocker, setup, request_individuals, expected_kills
+    ):
+        """Test whole-number and over-cohort requests are exact, with no draw.
+
+        A request above the cohort is capped at the individuals available, so
+        10.5 is treated as 10 and needs no random draw.
+        """
+        prey, predator, _ = setup
+        prey.rng = mocker.Mock()
+
+        prey.get_eaten(request_individuals * self.PREY_MASS, predator, {})
+
+        prey.rng.random.assert_not_called()
+        assert prey.individuals == 10 - expected_kills
+
+    def test_whole_cohort_eaten_marks_dead(self, setup):
+        """Test that killing every individual marks the cohort as dead."""
+        prey, predator, _ = setup
+
+        prey.get_eaten(15.0 * self.PREY_MASS, predator, {})
+
+        assert prey.individuals == 0
+        assert prey.is_alive is False
+
+    @pytest.mark.parametrize(
+        "draw",
+        [pytest.param(0.1, id="one_killed"), pytest.param(0.9, id="none_killed")],
+    )
+    def test_mass_removed_equals_ingested_plus_carcass(self, mocker, setup, draw):
+        """Test that CNP removed from the prey equals ingested plus carcass CNP."""
+        prey, predator, pool = setup
+        prey.rng = mocker.Mock()
+        prey.rng.random.return_value = draw
+        individuals_before = prey.individuals
+
+        consumed = prey.get_eaten(0.3 * self.PREY_MASS, predator, {})
+
+        removed_cnp = (individuals_before - prey.individuals) * self.CNP_PER_PREY
+        assert sum(consumed.values()) + self._carcass_total(pool) == pytest.approx(
+            removed_cnp, rel=1e-12, abs=1e-15
+        )
+
+    def test_mean_kill_and_ingestion_match_request(self, setup):
+        """Test the mean kill and mean ingestion equal the fractional request.
+
+        Over 50,000 seeded requests for 0.3 individuals, the mean kill is 0.3 and
+        the predator's mean ingestion is 0.3 * 2 kg CNP * 0.5 = 0.3 kg CNP. The
+        standard error of the mean kill is about 0.002 (rel 0.007), so rel=0.03 is
+        over four standard errors. Capping ingestion at the request, as the old code
+        did, would give a mean ingestion of 0.09 and fail.
+        """
+        from numpy.random import default_rng
+
+        prey, predator, _ = setup
+        prey.rng = default_rng(2026)
+        n_trials = 50_000
+        total_kills = 0
+        total_ingested = 0.0
+
+        for _ in range(n_trials):
+            prey.individuals = 10
+            prey.is_alive = True
+            consumed = prey.get_eaten(0.3 * self.PREY_MASS, predator, {})
+            total_kills += 10 - prey.individuals
+            total_ingested += sum(consumed.values())
+
+        assert total_kills / n_trials == pytest.approx(0.3, rel=0.03, abs=0.0)
+        assert total_ingested / n_trials == pytest.approx(
+            0.3 * self.CNP_PER_PREY * self.MECH_EFF, rel=0.03, abs=0.0
+        )
+
+    def test_negative_request_raises(self, setup):
+        """Test a negative requested mass raises instead of adding individuals."""
+        prey, predator, _ = setup
+
+        with pytest.raises(ValueError, match="must not be negative"):
+            prey.get_eaten(-1.0, predator, {})
