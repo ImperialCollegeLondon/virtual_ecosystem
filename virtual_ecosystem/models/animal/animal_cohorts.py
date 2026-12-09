@@ -193,10 +193,14 @@ class AnimalCohort:
     def individuals_per_cell(self) -> float:
         """Individuals in each cell of the territory.
 
-        Individuals are spread evenly over the cells the cohort actually holds, and
-        foraging runs per cell with this count. It divides by ``len(territory)``,
-        not ``territory_cells``: ``territory_cells`` is the target size, and on a
-        small grid the territory built from it can hold fewer cells.
+        Individuals are spread homogeneously over the cells the cohort actually
+        holds but are not static: over a time step each individual spends an equal
+        share of its time in every cell. At any moment a cell therefore holds this
+        many individuals on average, and foraging runs per cell with this count.
+
+        It divides by ``len(territory)``, not ``territory_cells``:
+        ``territory_cells`` is the target size, and on a small grid the territory
+        built from it can hold fewer cells.
         """
         return self.individuals / len(self.territory)
 
@@ -1272,10 +1276,12 @@ class AnimalCohort:
 
         Implements the Holling type III functional response for predation within one
         cell, between the predator's individuals in the cell and the target's
-        individuals in the cell (both ``individuals_per_cell``). target_bin,
-        bin_densities and total_handling_time are pre-computed per cell in
-        delta_mass_predation and passed in; theta and sigma are read from the cohort
-        and its functional group.
+        individuals in the cell (both ``individuals_per_cell``). The result is the
+        hazard faced by a prey individual while it is in this cell; because prey
+        move through their whole territory, delta_mass_predation averages it over
+        the prey's cells. target_bin, bin_densities and total_handling_time are
+        pre-computed per cell in delta_mass_predation and passed in; theta and sigma
+        are read from the cohort and its functional group.
 
         Args:
             target_cohort: The prey cohort from which mass will be consumed.
@@ -1286,7 +1292,8 @@ class AnimalCohort:
                 ∑(K_i,m · H_i,m) for the cell, built in delta_mass_predation.
 
         Returns:
-            Float fraction of the target's individuals in the cell eaten per day.
+            The fraction of the target's individuals in the cell eaten per day: the
+            per-day hazard of a prey individual while it is in the cell.
         """
         n_target = target_cohort.individuals_per_cell
         if n_target <= 0:
@@ -1317,38 +1324,27 @@ class AnimalCohort:
         self,
         target_cohort: AnimalCohort,
         adjusted_dt: float,
-        target_bin: int,
-        bin_densities: dict[tuple[str, int], float],
-        total_handling_time: float,
+        rate: float,
     ) -> float:
-        """Calculates the mass the predator requests from a prey cohort in one cell.
+        """Calculates the mass the predator requests from a prey cohort.
 
-        This method utilizes the F_i_j_individual method to determine the rate at
-        which the target's individuals in the cell are consumed, and then calculates
-        the mass to be consumed from that cell based on this rate.
+        Every individual of the target cohort faces the same per-day hazard
+        ``rate`` over the foraging time, so the expected mass eaten is the cohort's
+        whole mass times ``1 - exp(-rate * adjusted_dt)``.
 
         Args:
             target_cohort: The prey cohort from which mass will be consumed.
             adjusted_dt: Time available for foraging on this diet category [days].
-            target_bin: The target cohort's mass bin, from ``_prey_bin``.
-            bin_densities: Pre-computed mapping of (prey functional group, mass bin) to
-                prey density in the cell, built by _build_prey_bin_densities.
-            total_handling_time: Pre-computed Holling type III denominator sum
-                ∑(K_i,m · H_i,m) for the cell, built in delta_mass_predation.
+            rate: The prey's time-averaged predation hazard [1/day], built from
+                ``F_i_j_individual`` in delta_mass_predation.
 
         Returns:
-            The mass requested from the target's individuals in the cell (in kg).
+            The mass requested from the target cohort (in kg).
         """
-        F = self.F_i_j_individual(
-            target_cohort,
-            target_bin,
-            bin_densities,
-            total_handling_time,
-        )
         return (
             target_cohort.mass_current
-            * target_cohort.individuals_per_cell
-            * (1 - exp(-(F * adjusted_dt)))
+            * target_cohort.individuals
+            * (1 - exp(-(rate * adjusted_dt)))
         )
 
     def delta_mass_predation(
@@ -1365,16 +1361,29 @@ class AnimalCohort:
         is computed a single time, and prey outside ``0 < bin < n_bins`` (or with no
         mass) are dropped before any territory or kernel calculation.
 
-        The predator's and each prey's individuals are spread evenly over their
-        territories. In every predator cell holding in-window prey, Madingley's
-        single-cell functional response runs between the predator's individuals in
-        that cell and the prey's individuals in that cell: Theta and the handling sum
-        are built once per cell from that cell's prey alone. Each prey's requests
-        are added across the cells it shares with the predator, and the prey is then
-        eaten once (a single ``get_eaten``, so a single stochastic kill draw). Prey
-        sharing no cell with the predator are not eaten. Carcasses are still routed
-        to the pools in the predator-prey territory intersection by ``get_eaten``.
-        Theta is the cohort's stored ``theta_opt``.
+        Predator and prey individuals are spread homogeneously over their
+        territories but keep moving, so over the time step each individual spends an
+        equal share of its time in every cell of its territory (see
+        ``individuals_per_cell``). In every predator cell holding in-window prey,
+        Madingley's single-cell functional response runs between the predator's
+        individuals in that cell and the prey's individuals in that cell: Theta and
+        the handling sum are built once per cell from that cell's prey alone, and
+        ``F_i_j_individual`` gives the hazard a prey individual faces while in that
+        cell.
+
+        Because prey move, every prey individual spends ``1 / len(territory)`` of
+        its time in each of its cells, so its hazard is the time average
+        ``sum(F_c) / len(prey.territory)`` over the cells it shares with the
+        predator (it faces no predation from this predator elsewhere). The whole
+        prey cohort is then depleted at that one rate. This differs from saturating
+        each cell separately only when the overlap is partial and ``F * dt`` is
+        large: under mixing, every prey individual passes through the shared cells,
+        not only a fixed share of them.
+
+        Each prey is eaten once (a single ``get_eaten``, so a single stochastic kill
+        draw). Prey sharing no cell with the predator are not eaten. Carcasses are
+        still routed to the pools in the predator-prey territory intersection by
+        ``get_eaten``. Theta is the cohort's stored ``theta_opt``.
 
         Prey state does not change until every request has been computed, so the
         result does not depend on the order in which cells are visited.
@@ -1432,10 +1441,10 @@ class AnimalCohort:
             for cell_id in predator_cells.intersection(prey.territory):
                 prey_by_cell.setdefault(cell_id, []).append(prey)
 
-        # Madingley's single-cell foraging in each cell, with that cell's Theta and
-        # handling sum. Requests accumulate per prey across cells. Cells are visited
-        # in territory order, each once.
-        requested: dict[int, float] = {}
+        # Madingley's single-cell functional response in each cell, with that
+        # cell's Theta and handling sum. Each prey's per-cell hazards are summed
+        # across cells. Cells are visited in territory order, each once.
+        rate_sum: dict[int, float] = {}
         for cell_id in dict.fromkeys(self.territory):
             cell_prey = prey_by_cell.get(cell_id)
             if not cell_prey:
@@ -1445,29 +1454,37 @@ class AnimalCohort:
                 cell_prey, prey_bins, bin_densities
             )
             for prey in cell_prey:
-                consumed_mass = self.calculate_consumed_mass_predation(
-                    prey,
-                    adjusted_dt,
-                    prey_bins[id(prey)],
-                    bin_densities,
-                    total_handling_time,
-                )
-                if consumed_mass is None:
-                    raise ValueError(
-                        f"calculate_consumed_mass_predation() returned None for {prey}."
+                rate_sum[id(prey)] = rate_sum.get(id(prey), 0.0) + (
+                    self.F_i_j_individual(
+                        prey,
+                        prey_bins[id(prey)],
+                        bin_densities,
+                        total_handling_time,
                     )
-                requested[id(prey)] = requested.get(id(prey), 0.0) + consumed_mass
+                )
 
         conv_eff = self.functional_group.conversion_efficiency
 
-        # One stochastic kill per prey, in window order. Prey sharing no cell with
-        # the predator have no request and are not eaten.
+        # One request and one stochastic kill per prey, in window order. Prey
+        # sharing no cell with the predator have no hazard and are not eaten.
         for prey_cohort in in_window:
-            if id(prey_cohort) not in requested:
+            if id(prey_cohort) not in rate_sum:
                 continue
 
+            # Mobile prey spend an equal share of their time in each of their cells,
+            # so the hazard is averaged over the prey's whole territory
+            mean_rate = rate_sum[id(prey_cohort)] / len(prey_cohort.territory)
+            consumed_mass = self.calculate_consumed_mass_predation(
+                prey_cohort, adjusted_dt, mean_rate
+            )
+            if consumed_mass is None:
+                raise ValueError(
+                    f"calculate_consumed_mass_predation() returned None for "
+                    f"{prey_cohort}."
+                )
+
             actual_consumed_cnp = prey_cohort.get_eaten(
-                requested[id(prey_cohort)], self, carcass_pools
+                consumed_mass, self, carcass_pools
             )
 
             if actual_consumed_cnp is None:
@@ -1500,7 +1517,9 @@ class AnimalCohort:
         The cohort's individuals are spread evenly over its territory, so Madingley's
         single-cell response runs in each cell: the individuals in a cell
         (``individuals_per_cell``) forage only on that cell's resources, with a
-        handling sum built from that cell's resources alone. Search efficiency is
+        handling sum built from that cell's resources alone. Resources do not move,
+        so each cell's stock faces this constant consumer pressure for the whole
+        foraging time and is depleted on its own. Search efficiency is
         precomputed once per foraging bout and the handling sum once per cell, before
         the resource loop.
 
