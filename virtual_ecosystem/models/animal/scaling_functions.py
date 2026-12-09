@@ -429,18 +429,19 @@ def k_i_k(alpha_i_k: float, B_k_t: float, A_cell: float) -> float:
     stock biomass density (``B_k,t / A_cell``) is the Type III density-squared
     encounter term, saturated downstream by the ``1 + sum(K_i,l . H_i,l)`` handling
     denominator. ``phi_herb,f`` is the proportion of stock k experienced by the
-    cohort; it is 1.0 in our system because each cohort experiences the whole
-    available pool, so it does not appear below.
+    cohort; it is 1.0 in our system because each cell's individuals experience that
+    cell's whole pool, so it does not appear below.
 
     Madingley parameterises ``alpha_i,k`` as a linear area-swept-per-day search rate
     [ha/day], so applying it to the squared density leaves one factor of area
     uncancelled: the published form is empirical and not dimensionally homogeneous as
     written, and the residual is absorbed by calibration at native units rather than by
     the constants' formal dimensions. The interpreted unit, biomass per day per
-    herbivore, is realised in ``F_i_k``, where ``N_i,t`` scales to the whole herbivore
-    cohort and one factor of ``B_k,t`` cancels algebraically against the ``1/B_k,t``
-    divisor. That leaves the fraction eaten per day rising with stock biomass, so total
-    consumption scales with ``B_k,t**2`` before saturation -- the Type III signature.
+    herbivore, is realised in ``F_i_k``, where ``N_i,t`` scales to the cohort's
+    individuals in that cell and one factor of ``B_k,t`` cancels algebraically
+    against the ``1/B_k,t`` divisor. That leaves the fraction eaten per day rising
+    with stock biomass, so total consumption scales with ``B_k,t**2`` before
+    saturation -- the Type III signature.
 
     Biomass is native grams and cell area native hectares, so the kg biomass and m^2
     area are converted here, at the point they enter the equation.
@@ -568,9 +569,7 @@ def alpha_i_j(alpha_0_pred: float, mass: float, w_bar_i_j: float) -> float:
     return alpha_0_pred * mass_g * w_bar_i_j
 
 
-def k_i_j(
-    alpha_i_j: float, N_j_t: float, intersection_area: float, theta_i_j: float
-) -> float:
+def k_i_j(alpha_i_j: float, N_j_t: float, A_cell: float, theta_i_j: float) -> float:
     """Potential number of prey eaten from cohort j by one predator per day.
 
     TODO: check madingley code to ensure their paper form is the same as their code
@@ -579,32 +578,35 @@ def k_i_j(
     eq. 34): ``K_i,j = alpha_i,j * (N_j,t / A_cell) * Theta_i,j``. The product of the
     focal prey density (``N_j,t / A_cell``) and the bin density (``Theta_i,j``) is the
     Type III density-squared encounter term, saturated downstream by the
-    ``1 + sum(K_i,m . H_i,m)`` handling denominator.
+    ``1 + sum(K_i,m . H_i,m)`` handling denominator. Madingley is single-cell, so the
+    encounter happens within one cell: ``N_j,t`` is the prey individuals in that cell
+    and ``A_cell`` is its area.
 
     Madingley parameterises ``alpha_i,j`` as a linear area-swept-per-day search rate
     [ha/day], so applying it to the squared density leaves one factor of area
     uncancelled: the published form is empirical and not dimensionally homogeneous as
     written, and the residual is absorbed by calibration at native units rather than by
     the constants' formal dimensions. The interpreted unit, prey per predator per day,
-    is realised in ``F_i_j_individual``, where ``N_i,t`` scales to the whole predator
-    cohort and the prey count ``N_j,t`` cancels algebraically.
+    is realised in ``F_i_j_individual``, where ``N_i,t`` scales to the predators in
+    that cell and the prey count ``N_j,t`` cancels algebraically.
 
     ``alpha_i_j`` arrives in ha/day and ``theta_i_j`` is already a native ha density
-    (from ``_build_prey_bin_densities``), so the m^2 intersection is converted to ha
-    here to match. ``N_j_t`` is the prey cohort abundance and is not converted.
+    (from ``_build_prey_bin_densities``), so the m^2 cell area is converted to ha
+    here to match. ``N_j_t`` is a count of individuals and is not converted.
 
     Args:
         alpha_i_j: Predator search-and-kill rate [ha/day].
-        N_j_t: Abundance of the target prey cohort j [individuals].
-        intersection_area: Overlap between predator and prey territories [m^2].
-        theta_i_j: Cumulative prey density in j's mass bin [individuals/ha].
+        N_j_t: Individuals of the target prey cohort j in the cell [individuals].
+        A_cell: Area of the cell in which the encounter happens [m^2].
+        theta_i_j: Cumulative prey density in j's mass bin in the cell
+            [individuals/ha].
 
     Returns:
         Potential number of prey eaten by one predator [prey . predator^-1 . day^-1].
     """
 
-    intersection_area_ha = intersection_area / 10000.0  # m^2 -> ha
-    return alpha_i_j * (N_j_t / intersection_area_ha) * theta_i_j
+    A_cell_ha = A_cell / 10000.0  # m^2 -> ha
+    return alpha_i_j * (N_j_t / A_cell_ha) * theta_i_j
 
 
 def H_i_j(
