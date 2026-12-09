@@ -1292,8 +1292,8 @@ class AnimalCohort:
                 ∑(K_i,m · H_i,m) for the cell, built in delta_mass_predation.
 
         Returns:
-            The fraction of the target's individuals in the cell eaten per day: the
-            per-day hazard of a prey individual while it is in the cell.
+            The fraction of the target's individuals in the cell eaten per day, which
+            is the per-day hazard of a prey individual while it is in the cell.
         """
         n_target = target_cohort.individuals_per_cell
         if n_target <= 0:
