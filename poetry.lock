@@ -5800,14 +5800,14 @@ files = [
 
 [[package]]
 name = "types-tqdm"
-version = "4.70.0.20261122"
+version = "4.70.0.20261201"
 description = "Typing stubs for tqdm"
 optional = false
 python-versions = ">=3.10"
 groups = ["types"]
 files = [
-    {file = "types_tqdm-4.70.0.20261122-py3-none-any.whl", hash = "sha256:a8e81a67368e5c03eb5e20dfbdd27162cfc0fcfbb0951a8a05357a895deeba74"},
-    {file = "types_tqdm-4.70.0.20261122.tar.gz", hash = "sha256:f2c4ac5e043ee54d73cd1abc3f111dc7a2ab9ee717eb593b8e7330c326c3e61a"},
+    {file = "types_tqdm-4.70.0.20261201-py3-none-any.whl", hash = "sha256:1dc7b174a6cf3ef672ce836c53adf5cf03e3de722c95ee7399d37f718ae9fe2f"},
+    {file = "types_tqdm-4.70.0.20261201.tar.gz", hash = "sha256:bba4b918f969aa67943876a9c9af9c0fb24c4b61ddf1da515f82d84bcdf6fe74"},
 ]
 
 [package.extras]
@@ -6086,4 +6086,4 @@ type = ["pytest-mypy (>=1.0.1) ; platform_python_implementation != \"PyPy\""]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12"
-content-hash = "7ee0cbe076678cbab23d6503118bb644f7c5e89f799df5d3b0a491b9db093531"
+content-hash = "f47ac3702aaddb6e681ef06f073209f64b87dc34d64c7bcc0a7a893340dcce42"

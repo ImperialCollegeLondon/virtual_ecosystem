@@ -188,7 +188,7 @@ def test_calculate_nitrification_temperature_factor(
 
 
 def test_calculate_nitrification_moisture_factor(
-    dummy_carbon_data, fixture_core_components, fixture_hydrology_constants
+    dummy_carbon_data, fixture_core_components, fixture_core_constants
 ):
     """Test calculation of nitrification moisture factor."""
     from virtual_ecosystem.models.soil.env_factors import (
@@ -200,7 +200,7 @@ def test_calculate_nitrification_moisture_factor(
     ] / (
         fixture_core_components.layer_structure.soil_layer_thickness[0]
         * 1e3
-        * fixture_hydrology_constants.soil_moisture_saturation
+        * fixture_core_constants.soil_moisture_saturation
     )
 
     expected_factor = [0.32030643, 0.70383072, 0.99987347, 0.83450707]

@@ -103,6 +103,7 @@ def build_indices(data: Data, layer_structure: LayerStructure) -> SimpleNamespac
     return SimpleNamespace(
         above=layer_structure.index_above,
         canopy=layer_structure.index_filled_canopy,
+        canopy_all=layer_structure.index_canopy,
         surface=layer_structure.index_surface_scalar,
         atm=layer_structure.index_filled_atmosphere,
         flux=layer_structure.index_flux_layers,

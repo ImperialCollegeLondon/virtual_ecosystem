@@ -238,28 +238,32 @@ def metabolic_rate(
 
 def prey_group_selection(
     diet_type: DietType,
-    mass: float,
-    terms: tuple,
     functional_groups: Sequence[FunctionalGroup],
-) -> dict[str, tuple[float, float]]:
+) -> set[str]:
     """Selects prey groups available to a consumer based on diet and available groups.
+
+    This decides only *which* groups a consumer can eat. Prey *size* is not
+    checked here: for animal prey it is decided at predation time by the
+    predator's feeding window (``AnimalCohort._prey_bin``), which follows
+    Madingley's ``0 < bin < n_bins`` rule.
 
     Args:
         diet_type: Consumer's DietType flag(s).
-        mass: Mass of the consumer (currently unused).
-        terms: Placeholder for mass-scaling logic.
         functional_groups: All functional groups in the model.
 
     Returns:
-        A dictionary mapping prey/resource group names to mass ranges.
+        The names of the prey and resource groups the consumer can eat.
+
+    Raises:
+        ValueError: If the diet type matches no prey or resource group.
     """
     from virtual_ecosystem.models.animal.animal_traits import TaxaType
 
-    result: dict[str, tuple[float, float]] = {}
+    result: set[str] = set()
 
-    # Living animal prey filtering
+    # Living animal prey: add every functional group of a matching taxon
     for fg in functional_groups:
-        # Vertebrate prey (birds, mammals, amphibians)
+        # Vertebrate prey (birds, mammals, amphibians, reptiles)
         if diet_type & (
             DietType.VERTEBRATES | DietType.BLOOD | DietType.FISH
         ) and fg.taxa in {
@@ -268,11 +272,11 @@ def prey_group_selection(
             TaxaType.AMPHIBIAN,
             TaxaType.REPTILE,
         }:
-            result[fg.name] = (0.0001, 1000.0)
+            result.add(fg.name)
 
         # Invertebrate prey
         elif diet_type & DietType.INVERTEBRATES and fg.taxa == TaxaType.INVERTEBRATE:
-            result[fg.name] = (0.0001, 1000.0)
+            result.add(fg.name)
 
     # Plant-based resources
     if diet_type & (
@@ -282,25 +286,25 @@ def prey_group_selection(
         | DietType.SEEDS
         | DietType.NECTAR
     ):
-        result["plants"] = (0.0, 0.0)
+        result.add("plants")
 
-    # Scavenging resources
+    # Scavenging and decomposer resources, one pool name per diet flag
     if diet_type & DietType.CARCASSES:
-        result["carcasses"] = (0.0, 0.0)
+        result.add("carcasses")
     if diet_type & DietType.WASTE:
-        result["excrement"] = (0.0, 0.0)
+        result.add("excrement")
     if diet_type & DietType.DETRITUS:
-        result["litter"] = (0.0, 0.0)
+        result.add("litter")
     if diet_type & DietType.MUSHROOMS:
-        # mushroom/truffle pool
-        result["fungal_fruiting_bodies"] = (0.0, 0.0)
+        # Mushroom/truffle pool
+        result.add("fungal_fruiting_bodies")
     if diet_type & DietType.FUNGI:
         # Soil fungi pool
-        result["fungi"] = (0.0, 0.0)
+        result.add("fungi")
     if diet_type & DietType.POM:
-        result["pom"] = (0.0, 0.0)
+        result.add("pom")
     if diet_type & DietType.BACTERIA:
-        result["bacteria"] = (0.0, 0.0)
+        result.add("bacteria")
 
     if not result:
         raise ValueError(f"No prey groups matched for diet type: {diet_type}")
@@ -486,27 +490,27 @@ def H_i_k(h_herb_0: float, M_ref: float, M_i_t: float, b_herb: float) -> float:
 
 
 def theta_opt_i(
-    theta_opt_min_f: float, theta_opt_f: float, sigma_opt_f: float
+    theta_opt_min_f: float,
+    theta_opt_f: float,
+    sigma_opt_f: float,
+    rng: np.random.Generator,
 ) -> float:
-    """Optimum predator-prey mass ratio.
+    """Draw a cohort's optimal prey-predator body mass ratio.
 
-    TODO: update name
-
-    Madingley
+    Madingley: theta = max(0.01, Normal(0.1, 0.02)), drawn once at cohort creation.
+    The three parameters come from the functional group, which defaults them to
+    Madingley's values.
 
     Args:
-        theta_opt_min_f: The minimum optimal prey-predator body mass ratio.
-        theta_opt_f: The mean optimal prey-predator body mass ratio, from which actual
-            cohort optima are drawn.
-        sigma_opt_f: The standard deviation of optimal predator-prey mass ratios among
-          cohorts.
+        theta_opt_min_f: Lower bound on theta [-].
+        theta_opt_f: Mean of the normal draw [-].
+        sigma_opt_f: Standard deviation of the normal draw [-].
+        rng: The random number generator to draw from.
 
     Returns:
-        A float measure of the optimum ratio.
-
+        The drawn theta [-].
     """
-
-    return max(theta_opt_min_f, np.random.normal(theta_opt_f, sigma_opt_f))
+    return max(theta_opt_min_f, float(rng.normal(theta_opt_f, sigma_opt_f)))
 
 
 def w_bar_i_j(

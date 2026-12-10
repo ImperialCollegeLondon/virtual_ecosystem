@@ -152,7 +152,7 @@ def test_hydrology_model_resolves_layer_ksat(
 
 
 @pytest.mark.parametrize(
-    "cfg_string,sm_saturation,expected_log_entries",
+    "cfg_string,van_genuchten,expected_log_entries",
     [
         pytest.param(
             "[core]\n[core.grid]\ncell_nx = 2\ncell_ny = 2\n"
@@ -163,7 +163,7 @@ def test_hydrology_model_resolves_layer_ksat(
             "p_wet_dry = 0.3\n"
             "rainfall_shape_parameter = 1.5\n"
             "rainfall_scale_parameter = 1.0\n",
-            0.51,
+            2.0,
             MODEL_VAR_CHECK_LOG,
             id="default_config",
         ),
@@ -176,7 +176,7 @@ def test_hydrology_model_resolves_layer_ksat(
             "p_wet_dry = 0.3\n"
             "rainfall_shape_parameter = 1.5\n"
             "rainfall_scale_parameter = 1.0\n"
-            "[hydrology.constants]\nsoil_moisture_saturation = 0.7\n",
+            "[hydrology.constants]\nvan_genuchten_nonlinearity_parameter = 0.7\n",
             0.7,
             MODEL_VAR_CHECK_LOG,
             id="modified_config_correct",
@@ -187,7 +187,7 @@ def test_generate_hydrology_model(
     caplog,
     fixture_hydrology_init_data,
     cfg_string,
-    sm_saturation,
+    van_genuchten,
     expected_log_entries,
 ):
     """Test that the initialisation of the hydrology model works as expected."""
@@ -213,7 +213,7 @@ def test_generate_hydrology_model(
     )
 
     assert isinstance(model.model_constants, HydrologyConstants)
-    assert model.model_constants.soil_moisture_saturation == sm_saturation
+    assert model.model_constants.van_genuchten_nonlinearity_parameter == van_genuchten
 
     log_check(caplog, expected_log_entries)
 
@@ -241,6 +241,9 @@ def test_setup_and_update_hydrology_model_ranges(
     fixture_configuration.core.timing.__dict__["update_interval"] = update_interval
     fixture_configuration.core.timing.__dict__["update_interval_seconds"] = (
         update_interval.to("seconds").magnitude
+    )
+    fixture_hydrology_init_data["elevation"].attrs.update(
+        {"long_name": "Surface elevation", "units": "m"}
     )
     # Initialize core and model
     core_components = CoreComponents(fixture_configuration.core)
@@ -315,6 +318,10 @@ def test_setup_and_update_hydrology_model_ranges(
 
     # Run the update step
     model.update(time_index=1, seed=42)
+
+    resistance_attrs = model.data["aerodynamic_resistance_soil"].attrs
+    assert resistance_attrs["unit"] == "s m-1"
+    assert resistance_attrs["description"] == "Aerodynamic resistance soil"
 
     assert set(model.vars_updated).issubset(model.data.data.data_vars)
     assert set(model.data_object_templates) == set(model.vars_updated)

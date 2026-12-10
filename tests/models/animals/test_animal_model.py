@@ -237,17 +237,17 @@ class TestAnimalModel:
         """Test that update runs the community methods in the expected order.
 
         The expected order reflects the timestep-coherence design: all in-territory
-        processes (foraging, birth, metamorphosis, metabolism, mortality) run before
-        intra-grid migration, so a cohort experiences a whole timestep in one
-        territory and only then relocates for the next. External migration runs last,
-        as it is a departure from the system rather than a response to local
-        conditions.
+        processes run before intra-grid migration, so a cohort experiences a whole
+        timestep in one territory and only then relocates. Metabolism runs straight
+        after foraging so that reproductive allocation is net of metabolic cost
+        before birth and metamorphosis are checked. External migration runs last, as
+        it is a departure from the system rather than a response to local conditions.
         """
         expected_order = [
             "forage_community",
+            "metabolize_community",
             "birth_community",
             "metamorphose_community",
-            "metabolize_community",
             "inflict_non_predation_mortality_community",
             "migrate_community",
             "migrate_external_community",
@@ -2273,6 +2273,42 @@ class TestAnimalModel:
             dt=dt,
         )
 
+    def test_forage_community_records_start_of_step_mass(
+        self, mocker, animal_model_instance
+    ) -> None:
+        """Test that start_of_step_mass is recorded before the cohort eats.
+
+        Foraging is mocked to add 1 kg per individual to the body. The recorded mass
+        must be the pre-foraging mass, not the grown mass, since it sets the
+        metabolic rate.
+
+        Args:
+            mocker: pytest-mock fixture.
+            animal_model_instance: Animal model fixture.
+        """
+        import numpy as np
+
+        model = animal_model_instance
+        cohort = next(iter(model.active_cohorts.values()))
+        model.active_cohorts = {cohort.id: cohort}
+        mass_before = cohort.mass_current
+
+        def grow_one_kg(**kwargs) -> None:
+            cohort.mass_cnp.update(
+                **{e: 1.0 * p for e, p in cohort.cnp_proportions.items()}
+            )
+
+        mocker.patch.object(cohort, "forage_cohort", side_effect=grow_one_kg)
+
+        model.forage_community(np.timedelta64(1, "D"))
+
+        assert cohort.start_of_step_mass == pytest.approx(
+            mass_before, rel=1e-12, abs=0.0
+        )
+        assert cohort.mass_current == pytest.approx(
+            mass_before + 1.0, rel=1e-12, abs=0.0
+        )
+
     @pytest.mark.parametrize(
         "cohort_specs, expected_resp",
         [
@@ -2370,7 +2406,9 @@ class TestAnimalModel:
         for cohort in cohorts:
             # Exactly one metabolism call, at the cohort's territory-mean temperature,
             # however many communities the cohort is registered in.
-            cohort.metabolize.assert_called_once_with(cohort.current_temperature, dt)
+            cohort.metabolize.assert_called_once_with(
+                cohort.current_temperature, dt, rate_mass=cohort.start_of_step_mass
+            )
 
             # The waste from that single call is partitioned exactly once.
             waste = cohort.metabolize.return_value
@@ -2388,6 +2426,9 @@ class TestAnimalModel:
             cohort.excrete.assert_called_once_with(
                 excreta, cohort.get_destination_excrement_pools.return_value
             )
+            # Allocation runs once, after metabolism
+            cohort.allocate_to_reproduction.assert_called_once_with()
+
             assert cohort.excrete.call_args.args[0] is not waste
 
         resp = model.data["total_animal_respiration"]
@@ -2422,8 +2463,8 @@ class TestAnimalModel:
         Metabolic excreta currently go through the normal excrement split, so the
         scavengeable and decomposed fractions are summed.
 
-        The cohort must not metabolise to zero mass, otherwise the zero-mass removal
-        would also send mass to the carcass pools. That case is tested separately.
+        The cohort must not metabolise to zero mass, so that a vacuous pass is ruled
+        out.
 
         Args:
             animal_model_instance: Animal model fixture.
@@ -2449,13 +2490,19 @@ class TestAnimalModel:
                 for pool in pools
             )
 
-        body_before = {e: cohort.mass_cnp[e] * cohort.individuals for e in elements}
+        body_before = {
+            e: (cohort.mass_cnp[e] + cohort.reproductive_mass_cnp[e])
+            * cohort.individuals
+            for e in elements
+        }
         excrement_before = {e: excrement_total(e) for e in elements}
 
         model.metabolize_community(dt)
 
         body_lost = {
-            e: body_before[e] - cohort.mass_cnp[e] * cohort.individuals
+            e: body_before[e]
+            - (cohort.mass_cnp[e] + cohort.reproductive_mass_cnp[e])
+            * cohort.individuals
             for e in elements
         }
         respired = model.data["total_animal_respiration"].values.sum()
@@ -2951,15 +2998,10 @@ class TestAnimalModel:
 
         # Assertions on structure
         assert hasattr(predator_cohort_instance, "prey_groups")
-        assert isinstance(prey_groups, dict)
+        assert isinstance(prey_groups, set)
 
-        # Check all prey group entries are well formed
-        for group_name, mass_range in prey_groups.items():
-            assert isinstance(group_name, str)
-            assert isinstance(mass_range, tuple)
-            assert len(mass_range) == 2
-            assert all(isinstance(val, float) for val in mass_range)
-            assert 0.0 <= mass_range[0] <= mass_range[1]
+        # Entries are group names only; prey size is decided by the feeding window
+        assert all(isinstance(group_name, str) for group_name in prey_groups)
 
         # Check that known prey group names are included
         known_possible_prey = {
@@ -3626,3 +3668,187 @@ def test_to_per_day(prepared_animal_model_instance):
     )
 
     assert np.allclose(rates, [0.714285714, 1.7857143, 7.0714286, 2.4785714])
+
+
+class TestThetaOptInheritance:
+    """Tests for how AnimalModel assigns theta to new cohorts.
+
+    Madingley offspring inherit the parent's theta (TReproductionBasic.cs) and
+    are always the parent's functional group. In VE offspring and metamorphosed
+    adults can belong to a different group, and then draw a fresh theta from it.
+    """
+
+    DRAW = "virtual_ecosystem.models.animal.animal_cohorts.sf.theta_opt_i"
+
+    @staticmethod
+    def _new_cohorts(model, before_ids):
+        """Return active or aquatic cohorts created since before_ids was taken."""
+        cohorts = {**model.active_cohorts, **model.aquatic_cohorts}
+        return [c for cid, c in cohorts.items() if cid not in before_ids]
+
+    @staticmethod
+    def _all_ids(model):
+        """Return the ids of all active and aquatic cohorts."""
+        return set(model.active_cohorts) | set(model.aquatic_cohorts)
+
+    def test_model_has_generator(self, animal_model_instance):
+        """Test the model owns a numpy Generator for cohort draws."""
+        from numpy.random import Generator
+
+        assert isinstance(animal_model_instance.rng, Generator)
+
+    def test_create_new_cohort_passes_theta_and_rng(
+        self, animal_model_instance, functional_group_list_instance
+    ):
+        """Test create_new_cohort stores a given theta and shares the model's rng."""
+        from virtual_ecosystem.models.animal.functional_group import (
+            get_functional_group_by_name,
+        )
+
+        fg = get_functional_group_by_name(
+            functional_group_list_instance, "carnivorous_mammal"
+        )
+        cohort = animal_model_instance.create_new_cohort(
+            functional_group=fg,
+            mass=fg.adult_mass,
+            age=0.0,
+            individuals=10,
+            centroid_key=0,
+            theta_opt=0.07,
+        )
+
+        assert cohort.theta_opt == 0.07
+        assert cohort.rng is animal_model_instance.rng
+
+    def test_create_new_cohort_draws_when_theta_not_given(
+        self, mocker, animal_model_instance, functional_group_list_instance
+    ):
+        """Test create_new_cohort draws theta from the model's rng if none given."""
+        from virtual_ecosystem.models.animal.functional_group import (
+            get_functional_group_by_name,
+        )
+
+        mock_draw = mocker.patch(self.DRAW, return_value=0.09)
+        fg = get_functional_group_by_name(
+            functional_group_list_instance, "carnivorous_mammal"
+        )
+
+        cohort = animal_model_instance.create_new_cohort(
+            functional_group=fg,
+            mass=fg.adult_mass,
+            age=0.0,
+            individuals=10,
+            centroid_key=0,
+        )
+
+        assert cohort.theta_opt == 0.09
+        assert mock_draw.call_args.args[3] is animal_model_instance.rng
+
+    def test_same_group_offspring_inherit_theta(
+        self, mocker, animal_model_instance, functional_group_list_instance
+    ):
+        """Test offspring of the parent's own group inherit its theta, undrawn."""
+        from virtual_ecosystem.models.animal.functional_group import (
+            get_functional_group_by_name,
+        )
+
+        fg = get_functional_group_by_name(
+            functional_group_list_instance, "carnivorous_mammal"
+        )
+        assert fg.offspring_functional_group == fg.name
+
+        parent = animal_model_instance.create_new_cohort(
+            functional_group=fg,
+            mass=fg.adult_mass,
+            age=100.0,
+            individuals=10,
+            centroid_key=0,
+            theta_opt=0.0731,
+        )
+        mock_draw = mocker.patch(self.DRAW, side_effect=AssertionError("drawn"))
+
+        offspring = animal_model_instance.create_offspring(parent, 5)
+
+        assert offspring.theta_opt == 0.0731
+        mock_draw.assert_not_called()
+
+    def test_different_group_offspring_draw_theta(
+        self, mocker, animal_model_instance, functional_group_list_instance
+    ):
+        """Test offspring of a different group draw theta from that group."""
+        from virtual_ecosystem.models.animal.functional_group import (
+            get_functional_group_by_name,
+        )
+
+        butterfly = get_functional_group_by_name(
+            functional_group_list_instance, "butterfly"
+        )
+        caterpillar = get_functional_group_by_name(
+            functional_group_list_instance, "caterpillar"
+        )
+        assert butterfly.offspring_functional_group == "caterpillar"
+
+        parent = animal_model_instance.create_new_cohort(
+            functional_group=butterfly,
+            mass=butterfly.adult_mass,
+            age=100.0,
+            individuals=10,
+            centroid_key=0,
+            theta_opt=0.0731,
+        )
+        mock_draw = mocker.patch(self.DRAW, return_value=0.2)
+
+        offspring = animal_model_instance.create_offspring(parent, 5)
+
+        assert offspring.functional_group.name == "caterpillar"
+        assert offspring.theta_opt == 0.2
+        mock_draw.assert_called_once_with(
+            caterpillar.theta_opt_min,
+            caterpillar.theta_opt_mean,
+            caterpillar.theta_opt_sd,
+            animal_model_instance.rng,
+        )
+
+    def test_metamorphose_draws_fresh_theta(
+        self, mocker, animal_model_instance, functional_group_list_instance
+    ):
+        """Test a metamorphosed adult draws theta from the adult group.
+
+        Madingley has no metamorphosis, so this has no counterpart there.
+        """
+        from virtual_ecosystem.models.animal.functional_group import (
+            get_functional_group_by_name,
+        )
+
+        caterpillar = get_functional_group_by_name(
+            functional_group_list_instance, "caterpillar"
+        )
+        butterfly = get_functional_group_by_name(
+            functional_group_list_instance, "butterfly"
+        )
+        assert caterpillar.offspring_functional_group == "butterfly"
+
+        larva = animal_model_instance.create_new_cohort(
+            functional_group=caterpillar,
+            mass=caterpillar.adult_mass,
+            age=10.0,
+            individuals=100,
+            centroid_key=0,
+            theta_opt=0.0731,
+        )
+        before_ids = self._all_ids(animal_model_instance)
+        mock_draw = mocker.patch(self.DRAW, return_value=0.2)
+
+        animal_model_instance.metamorphose(larva)
+
+        new = self._new_cohorts(animal_model_instance, before_ids)
+        assert len(new) == 1
+        adult = new[0]
+        assert adult.functional_group.name == "butterfly"
+        assert adult.theta_opt == 0.2
+        mock_draw.assert_called_once_with(
+            butterfly.theta_opt_min,
+            butterfly.theta_opt_mean,
+            butterfly.theta_opt_sd,
+            animal_model_instance.rng,
+        )

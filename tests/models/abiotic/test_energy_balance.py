@@ -183,6 +183,7 @@ def test_calculate_absorbed_longwave_radiation(
     fixture_abiotic_indices,
 ):
     """Test absorbed longwave radiation using diffuse view-factor formulation."""
+    from virtual_ecosystem.models.abiotic.abiotic_tools import build_indices
     from virtual_ecosystem.models.abiotic.energy_balance import (
         calculate_absorbed_longwave_radiation,
     )
@@ -191,7 +192,18 @@ def test_calculate_absorbed_longwave_radiation(
     data = dummy_climate_data
     idx = fixture_abiotic_indices
 
-    leaf_area_index = np.nan_to_num(data["leaf_area_index"].to_numpy(), nan=0.0)
+    leaf_area_index = data["leaf_area_index"].to_numpy().copy()
+    all_canopy_layers = np.flatnonzero(idx.canopy_all)
+    leaf_area_index[all_canopy_layers[0], 0] = np.nan
+
+    disappeared_layer = np.flatnonzero(idx.canopy)[-1]
+    leaf_area_index[disappeared_layer, :] = np.nan
+    canopy_heights = data["layer_heights"].to_numpy()[idx.canopy_all].copy()
+    disappeared_position = np.flatnonzero(all_canopy_layers == disappeared_layer)[0]
+    canopy_heights[disappeared_position, :] = np.nan
+    lyr_str.set_filled_canopy(canopy_heights)
+    idx = build_indices(data=data, layer_structure=lyr_str)
+
     downward_longwave = np.array([400.0, 400.0, 400.0, 400.0])
 
     leaf_emissivity = 0.97
@@ -216,9 +228,13 @@ def test_calculate_absorbed_longwave_radiation(
     # Shape
     assert result.shape == (lyr_str.n_layers, data.grid.n_cells)
 
-    # All values non-negative and finite
-    assert np.all(np.isfinite(result))
-    assert np.all(result >= 0.0)
+    # Missing canopy layers stay missing after the dynamic filled-canopy index updates.
+    np.testing.assert_array_equal(
+        np.isnan(result[idx.canopy_all]),
+        np.isnan(leaf_area_index[idx.canopy_all]),
+    )
+    finite_result = result[np.isfinite(result)]
+    assert np.all(finite_result >= 0.0)
 
     # Surface and topsoil should absorb some longwave
     assert np.all(result[idx.surface, :] > 0.0)
@@ -236,7 +252,7 @@ def test_calculate_absorbed_longwave_radiation(
             assert np.all(result[layer, lai_mask] > 0.0)
 
     # Physical reasonableness: absorbed LW should not be absurdly large
-    assert np.all(result < 1000.0)
+    assert np.all(finite_result < 1000.0)
 
 
 def test_calculate_sensible_heat_flux(dummy_climate_data, fixture_core_components):
@@ -860,6 +876,7 @@ def test_update_humidity_vpd(
     # Run function
     result = update_humidity_vpd(
         saturated_vapour_pressure=saturated_vapour_pressure,
+        temperature=data["air_temperature"][atm_index].to_numpy(),
         specific_humidity_mixed=data["specific_humidity"][atm_index].to_numpy(),
         layer_thickness=above_ground_layer_thickness,
         atmospheric_pressure=data["atmospheric_pressure"][atm_index].to_numpy(),
@@ -869,6 +886,7 @@ def test_update_humidity_vpd(
         ),
         dry_air_factor=1
         - fixture_core_constants.molecular_weight_ratio_water_to_dry_air,
+        pyrealm_core_constants=pyr_const,
         cell_area=fixture_core_components.grid.cell_area,
         limits_relative_humidity=(0.001, 99.999),
         denominator_tolerance=1e-12,
@@ -902,6 +920,47 @@ def test_update_humidity_vpd(
 
     # Condensation should be >=0
     assert np.all(result["condensation"][~mask] >= 0)
+
+
+def test_update_humidity_vpd_does_not_condense_below_saturation_at_high_temperature(
+    fixture_core_constants,
+):
+    """Air below saturation at high temperature should not produce condensation."""
+
+    from virtual_ecosystem.models.abiotic.energy_balance import (
+        update_humidity_vpd,
+    )
+
+    saturated_vapour_pressure = calculate_vp_sat(
+        tc=np.array([[40.0]]),
+        core_const=PyrealmCoreConst(),
+    )
+    specific_humidity = np.array([[0.04]])
+    atmospheric_pressure = np.array([[101.325]])
+
+    result = update_humidity_vpd(
+        saturated_vapour_pressure=saturated_vapour_pressure,
+        temperature=np.array([[40.0]]),
+        specific_humidity_mixed=specific_humidity,
+        atmospheric_pressure=atmospheric_pressure,
+        layer_thickness=np.ones_like(specific_humidity),
+        molecular_weight_ratio_water_to_dry_air=(
+            fixture_core_constants.molecular_weight_ratio_water_to_dry_air
+        ),
+        dry_air_factor=1
+        - fixture_core_constants.molecular_weight_ratio_water_to_dry_air,
+        pyrealm_core_constants=PyrealmCoreConst(),
+        density_air=np.ones_like(specific_humidity),
+        cell_area=1.0,
+        limits_relative_humidity=(0.001, 99.999),
+        limits_vapour_pressure_deficit=(0.01, 50),
+        denominator_tolerance=1e-12,
+    )
+
+    np.testing.assert_array_equal(
+        result["condensation"], np.zeros_like(specific_humidity)
+    )
+    np.testing.assert_allclose(result["specific_humidity"], specific_humidity)
 
 
 def test_calculate_latent_heat_flux(dummy_climate_data, fixture_core_components):
@@ -950,35 +1009,72 @@ def test_total_absorbed_shortwave_radiation(
     )
 
     data = dummy_climate_data
-    canopy_index = fixture_core_components.layer_structure.index_filled_canopy
+    soil_layer_index = fixture_core_components.layer_structure.index_topsoil_scalar
 
     downward_sw = data.get_time_slice("downward_shortwave_radiation", 0).to_numpy()
-    canopy_absorption = data["shortwave_absorption"][canopy_index].to_numpy()
+    shortwave_absorption = data["shortwave_absorption"].to_numpy()
+    light_use_efficiency = data["light_use_efficiency"].to_numpy()
 
-    weights = compute_weights_from_absorbed_radiation(radiation=canopy_absorption)
+    weights = compute_weights_from_absorbed_radiation(radiation=shortwave_absorption)
     result = calculate_total_absorbed_shortwave_radiation(
         downward_shortwave_radiation=downward_sw,
-        shortwave_absorption_by_canopy=canopy_absorption,
+        shortwave_absorption_by_canopy=shortwave_absorption,
         par_fraction=0.48,
-        fraction_par_used=0.1,
+        light_use_efficiency=light_use_efficiency,
+        photosynthetic_energy_content_of_carbon=39000.0,
+        dsr_to_ppfd=2.04,
         leaf_absorptance_non_par=0.5,
+        soil_layer_index=soil_layer_index,
+        surface_albedo=0.125,
     )
 
-    assert result.shape == canopy_absorption.shape
+    assert result.shape == shortwave_absorption.shape
 
-    # Compute upper bound
+    # Compute expected canopy radiation, with soil handled using its albedo.
     shortwave_non_par = downward_sw * (1 - 0.48)
     max_nir_absorbed = 0.5 * shortwave_non_par * weights
-    total_available = canopy_absorption + max_nir_absorbed
+    absorbed_par = shortwave_absorption * 0.48
+    photosynthesis_energy = np.minimum(
+        np.maximum(np.nan_to_num(light_use_efficiency), 0.0)
+        * shortwave_absorption
+        * 2.04
+        * 1e-6
+        * 39000.0,
+        absorbed_par,
+    )
+    photosynthesis_energy[soil_layer_index] = 0.0
+    expected_result = absorbed_par - photosynthesis_energy + max_nir_absorbed
+    expected_result[soil_layer_index] = shortwave_absorption[soil_layer_index] * (
+        1.0 - 0.125
+    )
 
-    # Build mask: only test where all relevant values are finite
-    valid_mask = np.isfinite(canopy_absorption)
+    valid_mask = np.isfinite(shortwave_absorption)
 
-    # Energy conservation (only on valid points)
-    assert np.all(result[valid_mask] <= total_available[valid_mask] + 1e-6)
+    np.testing.assert_allclose(
+        result[valid_mask],
+        expected_result[valid_mask],
+        rtol=1e-6,
+    )
 
     # Non-negative check
     assert np.all(result[valid_mask] >= 0)
+
+
+def test_total_absorbed_shortwave_radiation_uses_soil_albedo():
+    """Test that bare soil absorbs radiation according to its albedo, not leaf LUE."""
+    result = calculate_total_absorbed_shortwave_radiation(
+        downward_shortwave_radiation=np.array([100.0]),
+        shortwave_absorption_by_canopy=np.array([[100.0]]),
+        light_use_efficiency=np.array([[1.0]]),
+        photosynthetic_energy_content_of_carbon=39000.0,
+        dsr_to_ppfd=2.04,
+        leaf_absorptance_non_par=0.5,
+        par_fraction=0.46,
+        soil_layer_index=0,
+        surface_albedo=0.125,
+    )
+
+    np.testing.assert_allclose(result, [[87.5]])
 
 
 def test_secant_nan_handling():
@@ -1206,3 +1302,58 @@ def test_solve_canopy_temperature_with_air_coupling(
 
     # Check surface value is finite
     assert np.all(np.isfinite(air_temperature[idx.surface]))
+
+
+def test_missing_canopy_outputs_become_nan_after_layer_disappears(
+    fixture_state_inputs,
+    fixture_static_inputs,
+    fixture_abiotic_constants,
+    fixture_abiotic_indices,
+    fixture_core_constants,
+):
+    """Previously finite canopy values become NaN when absorbed radiation is missing."""
+    from virtual_ecosystem.models.abiotic.energy_balance import (
+        solve_canopy_temperature_with_air_coupling,
+    )
+
+    state = {
+        name: value.copy() if isinstance(value, np.ndarray) else value
+        for name, value in fixture_state_inputs.items()
+    }
+    static = {
+        name: value.copy() if isinstance(value, np.ndarray) else value
+        for name, value in fixture_static_inputs.items()
+    }
+    idx = fixture_abiotic_indices
+    layer = np.flatnonzero(idx.canopy_all)[0]
+    cell = 0
+
+    assert np.isfinite(state["canopy_temperature"][layer, cell])
+    static["absorbed_longwave_radiation"][layer, cell] = np.nan
+
+    canopy_temperature, _, fluxes = solve_canopy_temperature_with_air_coupling(
+        state=state,
+        static=static,
+        abiotic_constants=fixture_abiotic_constants,
+        core_constants=fixture_core_constants,
+        maxiter_air=100,
+        air_temperature_tolerance=1e-4,
+        maxiter_secant=10,
+        convergence_tolerance=1e-6,
+        small_perturbation_second_guess=0.5,
+        denominator_tolerance=1e-12,
+        min_temperature_change=2.0,
+        max_temperature_change=10.0,
+        integration_time_modifier=2.0,
+        idx=idx,
+    )
+
+    assert np.isnan(canopy_temperature[layer, cell])
+    for flux_name in (
+        "longwave_emission",
+        "sensible_heat_flux",
+        "latent_heat_flux",
+        "energy_balance_residual",
+        "net_radiation",
+    ):
+        assert np.isnan(fluxes[flux_name][layer, cell])
