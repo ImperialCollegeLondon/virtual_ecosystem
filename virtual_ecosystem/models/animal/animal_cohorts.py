@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import random
 import uuid
-from _collections_abc import Callable, Mapping
+from _collections_abc import Callable, Mapping, Sequence
 from math import ceil, exp, floor, log, sqrt
 from typing import Literal, TypeVar, cast
 
@@ -116,9 +116,7 @@ class AnimalCohort:
         )
         """The size in m2 of the animal cohort's territory."""
         self.territory_cells = ceil(self.territory_size / grid.cell_area)
-        """The number of grid cells the cohort occupies."""
-        self.occupancy_proportion: float = 1.0 / self.territory_cells
-        """The proportion of the cohort that is within a grid cell of territory."""
+        """The target number of grid cells for the cohort's territory."""
         self._initialize_territory(centroid_key)
         """Initialize the territory using the centroid grid key."""
         self.territory: list[int]
@@ -190,6 +188,30 @@ class AnimalCohort:
     def mass_current(self) -> float:
         """Wet body mass per individual [kg]."""
         return self.mass_cnp.total * self.wet_per_cnp
+
+    @property
+    def individuals_per_cell(self) -> float:
+        """Individuals in each cell of the territory.
+
+        Individuals are spread homogeneously over the cells the cohort actually
+        holds but are not static: over a time step each individual spends an equal
+        share of its time in every cell. At any moment a cell therefore holds this
+        many individuals on average, and foraging runs per cell with this count.
+
+        It divides by ``len(territory)``, not ``territory_cells``:
+        ``territory_cells`` is the target size, and on a small grid the territory
+        built from it can hold fewer cells.
+        """
+        return self.individuals / len(self.territory)
+
+    @property
+    def occupancy_proportion(self) -> float:
+        """The proportion of the cohort in each cell of its territory.
+
+        This is ``1 / len(territory)``, matching :attr:`individuals_per_cell`. It is
+        exported by the animal model's cohort exporter.
+        """
+        return 1.0 / len(self.territory)
 
     @property
     def reproductive_mass(self) -> float:
@@ -978,20 +1000,22 @@ class AnimalCohort:
         return sf.alpha_i_k(self.constants.alpha_0_herb, self.mass_current)
 
     def calculate_total_handling_time_for_herbivory(
-        self, plant_list: list[Resource] | list[CellResource], alpha: float
+        self, cell_resources: Sequence[Resource | CellResource], alpha: float
     ) -> float:
-        """Calculate total handling time across all plant resources.
+        """Calculate total handling time across the resources of one cell.
 
         Computes the denominator sum Σ K_i,l · H_i,l from the Holling Type III
-        functional response,
+        functional response. The list must hold the resources of a single cell: an
+        individual in one cell cannot handle food in another, so each cell has its
+        own handling sum (see ``forage_resource_list``).
 
         Args:
-            plant_list: A list of plant resources available for consumption by the
-                cohort.
+            cell_resources: The resources in one cell available for consumption by
+                the cohort.
             alpha: The search efficiency rate of the herbivore cohort.
 
         Returns:
-            Dimensionless sum of handling time across all plant resources (days of
+            Dimensionless sum of handling time across the cell's resources (days of
             handling per day of searching).
         """
 
@@ -1004,7 +1028,8 @@ class AnimalCohort:
             self.constants.b_herb,
         )
         return handling_time_per_gram * sum(
-            sf.k_i_k(alpha, plant.mass_current, A_cell) for plant in plant_list
+            sf.k_i_k(alpha, resource.mass_current, A_cell)
+            for resource in cell_resources
         )
 
     def F_i_k(
@@ -1015,7 +1040,8 @@ class AnimalCohort:
     ) -> float:
         """Calculate the instantaneous consumption rate on a plant resource.
 
-        Implements the Holling Type III functional response for herbivory.
+        Implements the Holling Type III functional response for herbivory, for the
+        cohort's individuals in the resource's own cell (``individuals_per_cell``).
 
         The potential biomass numerator arrives in g/day from ``k_i_k`` (native
         Madingley units), so the resource biomass divisor is converted kg -> g here
@@ -1026,15 +1052,16 @@ class AnimalCohort:
             potential_biomass_consumed: Potential biomass eaten from the target
                 resource in a day [g/day].
             total_handling_t: Pre-computed dimensionless handling time sum across
-                all available resources, built once per foraging bout in
+                the resources in the target resource's cell, built once per cell in
                 forage_resource_list.
 
         Returns:
-            The instantaneous consumption rate [1/day] of the target resource.
+            The instantaneous consumption rate [1/day] of the target resource by the
+            cohort's individuals in its cell.
         """
 
         return (
-            self.individuals
+            self.individuals_per_cell
             * (potential_biomass_consumed / (1.0 + total_handling_t))
             / (resource.mass_current * 1000.0)  # kg -> g, matches k_i_k
         )
@@ -1110,33 +1137,33 @@ class AnimalCohort:
         """Build a mapping of (prey functional group, mass bin) to prey density.
 
         Pre-computes Madingley's ``BinnedPreyDensities[functionalGroup, bin]``
-        (Theta) for all prey in animal_list in a single pass. Densities are kept
-        separate per prey functional group: each prey cohort's encounter term uses
-        only the density of its own group in its own bin, so abundant prey of one
-        group do not raise the attack rate on similar-sized prey of another group
-        (TRevisedPredation.cs). One consequence is that Theta depends on how finely
-        functional groups are defined: splitting a group in two halves each part's
-        Theta.
+        (Theta) for the prey in one cell in a single pass. ``animal_list`` must hold
+        the in-window prey present in that cell, so the result is that cell's Theta.
+        Each prey cohort contributes its individuals in one cell
+        (``individuals_per_cell``).
+
+        Densities are kept separate per prey functional group: each prey cohort's
+        encounter term uses only the density of its own group in its own bin, so
+        abundant prey of one group do not raise the attack rate on similar-sized prey
+        of another group (TRevisedPredation.cs). One consequence is that Theta
+        depends on how finely functional groups are defined: splitting a group in two
+        halves each part's Theta.
 
         The density is returned in native Madingley units (individuals/ha): cell
         area is converted from m^2 to hectares here, at the point the density is
-        formed, so that k_i_j can combine it with an ha/day search rate and an ha
-        territory intersection consistently.
-
-        TODO: multi-cell over-predation. Theta divides by a single cell's area while
-        k_i_j uses the predator-prey territory intersection, which can span several
-        cells. Madingley is single-cell, so there is no reference behaviour here.
+        formed, so that k_i_j can combine it with an ha/day search rate and the cell
+        area consistently.
 
         Args:
-            animal_list: Prey cohorts inside this predator's feeding window, as
-                filtered once per encounter in delta_mass_predation.
+            animal_list: The in-window prey cohorts present in one cell.
             prey_bins: Mass bin of each prey cohort, keyed by ``id(prey)``, computed
                 once per encounter by ``_prey_bin``.
 
         Returns:
             Dict mapping each occupied (prey functional group name, bin index) pair to
-            the cumulative prey density (sum of individuals / cell_area, in
-            individuals/ha) of the prey cohorts of that group in that bin.
+            the cumulative prey density in the cell (sum of individuals per cell /
+            cell_area, in individuals/ha) of the prey cohorts of that group in that
+            bin.
         """
         A_cell_ha = self.grid.cell_area / 10000.0  # m^2 -> ha, native theta unit
         bin_densities: dict[tuple[str, int], float] = {}
@@ -1145,7 +1172,7 @@ class AnimalCohort:
         for cohort in animal_list:
             key = (cohort.functional_group.name, prey_bins[id(cohort)])
             bin_densities[key] = (
-                bin_densities.get(key, 0.0) + cohort.individuals / A_cell_ha
+                bin_densities.get(key, 0.0) + cohort.individuals_per_cell / A_cell_ha
             )
 
         return bin_densities
@@ -1163,29 +1190,27 @@ class AnimalCohort:
         return sf.alpha_i_j(self.constants.alpha_0_pred, self.mass_current, w_bar)
 
     def calculate_potential_prey_consumed(
-        self, alpha: float, n_prey: float, theta_i_j: float, intersection_area: float
+        self, alpha: float, n_prey: float, theta_i_j: float, cell_area: float
     ) -> float:
-        """Calculate the potential number of prey consumed.
+        """Calculate the potential number of prey consumed by one predator in a cell.
 
         Args:
             alpha: The predation search rate in ha/day.
-            n_prey: The number of prey individuals.
-            theta_i_j: The cumulative density of organisms with a mass lying within the
-                same predator specific mass bin.
-            intersection_area: The overlapping area between predator and prey
-              territories in m2.
+            n_prey: The prey cohort's individuals in the cell.
+            theta_i_j: The cumulative density in the cell of organisms with a mass
+                lying within the same predator specific mass bin.
+            cell_area: The area of the cell in m2.
 
         Returns:
             The potential number of prey items consumed.
         """
-        return sf.k_i_j(alpha, n_prey, intersection_area, theta_i_j)
+        return sf.k_i_j(alpha, n_prey, cell_area, theta_i_j)
 
     def calculate_total_handling_time_for_predation(
         self,
-        animal_list: list[AnimalCohort],
+        cell_prey: list[AnimalCohort],
         prey_bins: dict[int, int],
         bin_densities: dict[tuple[str, int], float],
-        intersection_areas: dict[int, float],
     ) -> float:
         """Calculate the total handling time term for the predation functional response.
 
@@ -1196,19 +1221,19 @@ class AnimalCohort:
         of searching) and forms the saturation term in the Holling Type III
         denominator: 1 + ∑(K_i,m · H_i,m).
 
+        The sum covers the prey in one cell only: a predator in one cell cannot
+        handle prey in another. Each prey contributes its individuals in the cell
+        (``individuals_per_cell``) over the cell area.
+
         Args:
-            animal_list: Prey cohorts inside this predator's feeding window, as
-                filtered once per encounter in delta_mass_predation.
+            cell_prey: The in-window prey cohorts present in one cell.
             prey_bins: Mass bin of each prey cohort, keyed by ``id(prey)``, computed
                 once per encounter by ``_prey_bin``.
             bin_densities: Pre-computed mapping of (prey functional group, mass bin) to
-                prey density, built once per encounter by _build_prey_bin_densities.
-            intersection_areas: Pre-computed mapping of prey cohort id to territory
-                intersection area in m², built once per encounter in
-                delta_mass_predation.
+                prey density in the cell, built by _build_prey_bin_densities.
 
         Returns:
-            Dimensionless sum of handling time across all prey cohorts (days of
+            Dimensionless sum of handling time across the cell's prey cohorts (days of
             handling per day of searching).
         """
         return sum(
@@ -1230,46 +1255,48 @@ class AnimalCohort:
                         self.functional_group.sigma_opt_pred_prey,
                     ),
                 ),
-                prey.individuals,
-                intersection_areas[id(prey)],
+                prey.individuals_per_cell,
+                self.grid.cell_area,
                 # Density of the prey's own group in its own bin (Madingley Theta)
                 bin_densities.get(
                     (prey.functional_group.name, prey_bins[id(prey)]), 0.0
                 ),
             )
-            for prey in animal_list
+            for prey in cell_prey
         )
 
     def F_i_j_individual(
         self,
         target_cohort: AnimalCohort,
-        intersection_area: float,
         target_bin: int,
         bin_densities: dict[tuple[str, int], float],
         total_handling_time: float,
     ) -> float:
-        """Method to determine instantaneous predation rate on cohort j.
+        """Method to determine the instantaneous predation rate on cohort j in a cell.
 
-        Implements the Holling type III functional response for predation.
-        target_bin, bin_densities and total_handling_time are pre-computed once per
-        encounter in delta_mass_predation and passed in; theta and sigma are read from
-        the cohort and its functional group.
+        Implements the Holling type III functional response for predation within one
+        cell, between the predator's individuals in the cell and the target's
+        individuals in the cell (both ``individuals_per_cell``). The result is the
+        hazard faced by a prey individual while it is in this cell; because prey
+        move through their whole territory, delta_mass_predation averages it over
+        the prey's cells. target_bin, bin_densities and total_handling_time are
+        pre-computed per cell in delta_mass_predation and passed in; theta and sigma
+        are read from the cohort and its functional group.
 
         Args:
             target_cohort: The prey cohort from which mass will be consumed.
-            intersection_area: Pre-computed overlap area between predator and target
-                territories in m2.
             target_bin: The target cohort's mass bin, from ``_prey_bin``.
             bin_densities: Pre-computed mapping of (prey functional group, mass bin) to
-                prey density, built once per encounter by _build_prey_bin_densities.
+                prey density in the cell, built by _build_prey_bin_densities.
             total_handling_time: Pre-computed Holling type III denominator sum
-                ∑(K_i,m · H_i,m), built once per encounter in delta_mass_predation.
+                ∑(K_i,m · H_i,m) for the cell, built in delta_mass_predation.
 
         Returns:
-            Float fraction of target cohort consumed per day.
+            The fraction of the target's individuals in the cell eaten per day, which
+            is the per-day hazard of a prey individual while it is in the cell.
         """
-        N_target = target_cohort.individuals
-        if N_target <= 0:
+        n_target = target_cohort.individuals_per_cell
+        if n_target <= 0:
             return 0.0
 
         w_bar = sf.w_bar_i_j(
@@ -1285,52 +1312,39 @@ class AnimalCohort:
             (target_cohort.functional_group.name, target_bin), 0.0
         )
         k_target = self.calculate_potential_prey_consumed(
-            alpha, N_target, theta, intersection_area
+            alpha, n_target, theta, self.grid.cell_area
         )
         return (
-            self.individuals * (k_target / (1 + total_handling_time)) * (1 / N_target)
+            self.individuals_per_cell
+            * (k_target / (1 + total_handling_time))
+            * (1 / n_target)
         )
 
     def calculate_consumed_mass_predation(
         self,
         target_cohort: AnimalCohort,
         adjusted_dt: float,
-        intersection_area: float,
-        target_bin: int,
-        bin_densities: dict[tuple[str, int], float],
-        total_handling_time: float,
+        rate: float,
     ) -> float:
-        """Calculates the mass to be consumed from a prey cohort by the predator.
+        """Calculates the mass the predator requests from a prey cohort.
 
-        This method utilizes the F_i_j_individual method to determine the rate at
-        which the target cohort is consumed, and then calculates the actual mass to
-        be consumed based on this rate and other model parameters.
+        Every individual of the target cohort faces the same per-day hazard
+        ``rate`` over the foraging time, so the expected mass eaten is the cohort's
+        whole mass times ``1 - exp(-rate * adjusted_dt)``.
 
         Args:
             target_cohort: The prey cohort from which mass will be consumed.
             adjusted_dt: Time available for foraging on this diet category [days].
-            intersection_area: Pre-computed overlap area between predator and target
-                territories in m2.
-            target_bin: The target cohort's mass bin, from ``_prey_bin``.
-            bin_densities: Pre-computed mapping of (prey functional group, mass bin) to
-                prey density, built once per encounter by _build_prey_bin_densities.
-            total_handling_time: Pre-computed Holling type III denominator sum
-                ∑(K_i,m · H_i,m), built once per encounter in delta_mass_predation.
+            rate: The prey's time-averaged predation hazard [1/day], built from
+                ``F_i_j_individual`` in delta_mass_predation.
 
         Returns:
-            The mass to be consumed from the target cohort by the predator (in kg).
+            The mass requested from the target cohort (in kg).
         """
-        F = self.F_i_j_individual(
-            target_cohort,
-            intersection_area,
-            target_bin,
-            bin_densities,
-            total_handling_time,
-        )
         return (
             target_cohort.mass_current
             * target_cohort.individuals
-            * (1 - exp(-(F * adjusted_dt)))
+            * (1 - exp(-(rate * adjusted_dt)))
         )
 
     def delta_mass_predation(
@@ -1341,13 +1355,38 @@ class AnimalCohort:
     ) -> tuple[dict[str, float], dict[str, float]]:
         """Handles mass assimilation from predation.
 
-        This is Madingley's delta_assimilation_mass_predation.
+        This is Madingley's delta_assimilation_mass_predation, run per cell.
 
         Applies Madingley's feeding window once per encounter: each prey's mass bin
         is computed a single time, and prey outside ``0 < bin < n_bins`` (or with no
-        mass) are dropped before any territory or kernel calculation. The bins,
-        territory intersections and per-bin prey densities are then computed once
-        and reused for every prey. Theta is the cohort's stored ``theta_opt``.
+        mass) are dropped before any territory or kernel calculation.
+
+        Predator and prey individuals are spread homogeneously over their
+        territories but keep moving, so over the time step each individual spends an
+        equal share of its time in every cell of its territory (see
+        ``individuals_per_cell``). In every predator cell holding in-window prey,
+        Madingley's single-cell functional response runs between the predator's
+        individuals in that cell and the prey's individuals in that cell: Theta and
+        the handling sum are built once per cell from that cell's prey alone, and
+        ``F_i_j_individual`` gives the hazard a prey individual faces while in that
+        cell.
+
+        Because prey move, every prey individual spends ``1 / len(territory)`` of
+        its time in each of its cells, so its hazard is the time average
+        ``sum(F_c) / len(prey.territory)`` over the cells it shares with the
+        predator (it faces no predation from this predator elsewhere). The whole
+        prey cohort is then depleted at that one rate. This differs from saturating
+        each cell separately only when the overlap is partial and ``F * dt`` is
+        large: under mixing, every prey individual passes through the shared cells,
+        not only a fixed share of them.
+
+        Each prey is eaten once (a single ``get_eaten``, so a single stochastic kill
+        draw). Prey sharing no cell with the predator are not eaten. Carcasses are
+        still routed to the pools in the predator-prey territory intersection by
+        ``get_eaten``. Theta is the cohort's stored ``theta_opt``.
+
+        Prey state does not change until every request has been computed, so the
+        result does not depend on the order in which cells are visited.
 
         Ingested prey mass is split by ``conversion_efficiency`` into an assimilated
         fraction and an unassimilated fraction, matching the treatment of non-predation
@@ -1395,36 +1434,52 @@ class AnimalCohort:
         if not in_window:
             return total_gain, total_unassimilated
 
-        # Pre-compute once per encounter, for in-window prey only
-        intersection_areas = {
-            id(prey): self.get_territory_intersection(prey)[1] for prey in in_window
-        }
-        bin_densities = self._build_prey_bin_densities(in_window, prey_bins)
-        total_handling_time = self.calculate_total_handling_time_for_predation(
-            in_window, prey_bins, bin_densities, intersection_areas
-        )
+        # Group the in-window prey by the predator cells they occupy
+        predator_cells = set(self.territory)
+        prey_by_cell: dict[int, list[AnimalCohort]] = {}
+        for prey in in_window:
+            for cell_id in predator_cells.intersection(prey.territory):
+                prey_by_cell.setdefault(cell_id, []).append(prey)
+
+        # Madingley's single-cell functional response in each cell, with that
+        # cell's Theta and handling sum. Each prey's per-cell hazards are summed
+        # across cells. Cells are visited in territory order, each once.
+        rate_sum: dict[int, float] = {}
+        for cell_id in dict.fromkeys(self.territory):
+            cell_prey = prey_by_cell.get(cell_id)
+            if not cell_prey:
+                continue
+            bin_densities = self._build_prey_bin_densities(cell_prey, prey_bins)
+            total_handling_time = self.calculate_total_handling_time_for_predation(
+                cell_prey, prey_bins, bin_densities
+            )
+            for prey in cell_prey:
+                rate_sum[id(prey)] = rate_sum.get(id(prey), 0.0) + (
+                    self.F_i_j_individual(
+                        prey,
+                        prey_bins[id(prey)],
+                        bin_densities,
+                        total_handling_time,
+                    )
+                )
 
         conv_eff = self.functional_group.conversion_efficiency
 
+        # One request and one stochastic kill per prey, in window order. Prey
+        # sharing no cell with the predator have no hazard and are not eaten.
         for prey_cohort in in_window:
-            intersection_area = intersection_areas[id(prey_cohort)]
-
-            # No territory overlap means no encounter
-            if intersection_area == 0.0:
+            if id(prey_cohort) not in rate_sum:
                 continue
 
+            # Mobile prey spend an equal share of their time in each of their cells,
+            # so the hazard is averaged over the prey's whole territory
+            mean_rate = rate_sum[id(prey_cohort)] / len(prey_cohort.territory)
             consumed_mass = self.calculate_consumed_mass_predation(
-                prey_cohort,
-                adjusted_dt,
-                intersection_area,
-                prey_bins[id(prey_cohort)],
-                bin_densities,
-                total_handling_time,
+                prey_cohort, adjusted_dt, mean_rate
             )
-
             if consumed_mass is None:
                 raise ValueError(
-                    f"calculate_consumed_mass_predation() returned None for"
+                    f"calculate_consumed_mass_predation() returned None for "
                     f"{prey_cohort}."
                 )
 
@@ -1459,8 +1514,14 @@ class AnimalCohort:
         """Generic foraging function for all non-predation resources.
 
         Implements a Holling Type III functional response over a list of resources.
-        Cohort-level quantities (search efficiency and total handling time) are
-        precomputed once per foraging bout before the resource loop.
+        The cohort's individuals are spread evenly over its territory, so Madingley's
+        single-cell response runs in each cell: the individuals in a cell
+        (``individuals_per_cell``) forage only on that cell's resources, with a
+        handling sum built from that cell's resources alone. Resources do not move,
+        so each cell's stock faces this constant consumer pressure for the whole
+        foraging time and is depleted on its own. Search efficiency is
+        precomputed once per foraging bout and the handling sum once per cell, before
+        the resource loop.
 
         Ingested mass is split by ``conversion_efficiency`` into an assimilated
         fraction, which is available for growth, and an unassimilated fraction, which
@@ -1469,8 +1530,8 @@ class AnimalCohort:
         ``get_eaten``, which is biomass detached from the resource but never ingested
         and is routed to the herbivory waste pools as litter.
 
-        Both returned quantities are cohort-total: the individuals scaling enters in
-        ``F_i_k``.
+        Both returned quantities are cohort-total: the per-cell intake from
+        ``individuals_per_cell`` (in ``F_i_k``) summed over the territory.
 
         Elemental mass values returned by ``get_eaten`` are clamped to remove
         floating point noise before being passed to downstream validators. Values
@@ -1497,17 +1558,35 @@ class AnimalCohort:
 
         # Precompute cohort-level quantities — invariant across the resource loop.
         alpha = self.calculate_alpha()
-        total_handling_t = self.calculate_total_handling_time_for_herbivory(
-            resources, alpha
-        )
         A_cell = self.grid.cell_area
         conv_eff = self.functional_group.conversion_efficiency
 
+        # Group resources by cell: the individuals in a cell can only handle the food
+        # in that cell, so each cell gets its own handling sum. All handling sums are
+        # built before any eating. This grouping is also where a shared, depleting
+        # per-cell stock would plug in.
+        resources_by_cell: dict[int, list[Resource | CellResource]] = {}
+        for resource in resources:
+            resources_by_cell.setdefault(resource.cell_id, []).append(resource)
+        handling_by_cell = {
+            cell_id: self.calculate_total_handling_time_for_herbivory(
+                cell_resources, alpha
+            )
+            for cell_id, cell_resources in resources_by_cell.items()
+        }
+
+        # Resources are visited in their original order, so the order of get_eaten
+        # calls and trophic records does not depend on the grouping.
         for resource in resources:
             # Holling Type III: potential biomass eaten from this resource per day.
             potential_biomass_consumed = sf.k_i_k(alpha, resource.mass_current, A_cell)
-            # Instantaneous consumption rate [1/day] for this resource.
-            F = self.F_i_k(resource, potential_biomass_consumed, total_handling_t)
+            # Instantaneous consumption rate [1/day] for this resource, from the
+            # cohort's individuals in the resource's cell.
+            F = self.F_i_k(
+                resource,
+                potential_biomass_consumed,
+                handling_by_cell[resource.cell_id],
+            )
             # Exponential depletion integral: total biomass consumed over dt days when
             # consuming a fraction F of remaining stock per day. Approaches F*B*dt for
             # small F*dt (linear regime) and B for large F*dt (full depletion).
@@ -1740,8 +1819,9 @@ class AnimalCohort:
         ``conversion_efficiency`` into an assimilated fraction, available for growth,
         and an unassimilated fraction, which passes through the gut to the excrement
         pools. Both are accumulated across all resource classes and handed to ``eat``
-        together. All accumulated masses are cohort-total: the individuals scaling
-        enters in ``F_i_k`` and ``F_i_j_individual``.
+        together. All accumulated masses are cohort-total: the per-cell individuals
+        scaling enters in ``F_i_k`` and ``F_i_j_individual``, and the per-cell
+        intake is summed over the cells of the territory.
 
         Args:
             array_resource_list: Full set of resources available through the array

@@ -2,6 +2,7 @@
 
 import uuid
 from math import exp
+from typing import ClassVar
 
 import pytest
 from numpy import timedelta64
@@ -1630,7 +1631,7 @@ class TestAnimalCohort:
     def test_calculate_total_handling_time_for_herbivory(
         self, mocker, herbivore_cohort_instance
     ):
-        """Test aggregation of handling times across plant resources."""
+        """Test aggregation of handling times across the resources of one cell."""
         import numpy as np
 
         from virtual_ecosystem.models.animal.array_resources import CellResource
@@ -1644,7 +1645,7 @@ class TestAnimalCohort:
                     consumed_total_mass=np.zeros(1, dtype=float),
                     vertical_occupancy=herbivore_cohort_instance.functional_group.vertical_occupancy,
                     lignin_proportion=0.0,
-                    cell_id=i,
+                    cell_id=0,
                 )
             )
 
@@ -1685,7 +1686,10 @@ class TestAnimalCohort:
         scenario_id,
         herbivore_cohort_instance,
     ):
-        """Test instantaneous consumption rate calculation."""
+        """Test instantaneous consumption rate calculation.
+
+        The rate is for the cohort's individuals in the resource's cell.
+        """
         from virtual_ecosystem.models.animal.protocols import Resource
 
         resource = mocker.MagicMock(spec=Resource, mass_current=plant_biomass)
@@ -1694,7 +1698,7 @@ class TestAnimalCohort:
             resource, potential_biomass_consumed, total_handling_t
         )
 
-        N = herbivore_cohort_instance.individuals
+        N = herbivore_cohort_instance.individuals_per_cell
         expected = (
             N
             * (potential_biomass_consumed / (1.0 + total_handling_t))
@@ -1740,38 +1744,36 @@ class TestAnimalCohort:
         alpha = 0.8
         n_prey = 1234.0
         theta_i_j = 0.7
-        intersection_area = 5000.0
+        cell_area = 5000.0
         mock_k_i_j = mocker.patch(
             "virtual_ecosystem.models.animal.scaling_functions.k_i_j",
             return_value=15.0,
         )
 
         result = herbivore_cohort_instance.calculate_potential_prey_consumed(
-            alpha, n_prey, theta_i_j, intersection_area
+            alpha, n_prey, theta_i_j, cell_area
         )
 
         mock_k_i_j.assert_called_once_with(
             alpha,
             n_prey,
-            intersection_area,
+            cell_area,
             theta_i_j,
         )
         assert result == 15.0, "Expected potential prey consumed not returned."
 
     @pytest.mark.parametrize(
-        "cohort_specs, bin_densities, intersection_areas, expected",
+        "cohort_specs, bin_densities, expected",
         [
             pytest.param(
                 [],
-                {},
                 {},
                 0.0,
                 id="empty_list_returns_zero",
             ),
             pytest.param(
-                [(50.0,), (100.0,)],
+                [(50.0, 4.0), (100.0, 2.5)],
                 {("prey_group", 5): 0.001, ("prey_group", 6): 0.002},
-                None,  # built from cohort ids in test body
                 12.0,  # two prey, each H_i_j(2.0) * k_i_j(3.0) = 6.0
                 id="two_prey_sums_handling_time",
             ),
@@ -1783,28 +1785,23 @@ class TestAnimalCohort:
         mocker,
         cohort_specs,
         bin_densities,
-        intersection_areas,
         expected,
     ):
-        """Test total handling time sums H_i_j * k_i_j correctly across prey list.
+        """Test total handling time sums H_i_j * k_i_j correctly across a cell's prey.
 
         Scaling functions are mocked to isolate accumulation logic. Prey bins are
-        passed in (computed once per encounter in delta_mass_predation), and
-        intersection_areas is built from cohort ids in the test body when None.
+        passed in (computed once per encounter in delta_mass_predation). Each prey's
+        k_i_j uses its individuals in the cell and the cell area.
         """
         animal_list = []
         prey_bins = {}
-        for i, (mass,) in enumerate(cohort_specs):
+        for i, (mass, n_per_cell) in enumerate(cohort_specs):
             prey = mocker.Mock()
             prey.mass_current = mass
+            prey.individuals_per_cell = n_per_cell
             prey.functional_group.name = "prey_group"
             animal_list.append(prey)
             prey_bins[id(prey)] = i + 5
-
-        if intersection_areas is None:
-            intersection_areas = {
-                id(prey): 5000.0 * (i + 1) for i, prey in enumerate(animal_list)
-            }
 
         mocker.patch(
             "virtual_ecosystem.models.animal.animal_cohorts.sf.w_bar_i_j",
@@ -1824,13 +1821,21 @@ class TestAnimalCohort:
         )
 
         result = predator_cohort_instance.calculate_total_handling_time_for_predation(
-            animal_list, prey_bins, bin_densities, intersection_areas
+            animal_list, prey_bins, bin_densities
         )
 
         assert result == pytest.approx(expected)
-        # Each prey's Theta is its own (group, bin) density
-        assert [call.args[3] for call in mock_k.call_args_list] == [
-            bin_densities[("prey_group", prey_bins[id(prey)])] for prey in animal_list
+        # Each prey's k_i_j uses its per-cell count, the cell area and its own
+        # (group, bin) density
+        cell_area = predator_cohort_instance.grid.cell_area
+        assert [call.args for call in mock_k.call_args_list] == [
+            (
+                0.8,
+                prey.individuals_per_cell,
+                cell_area,
+                bin_densities[("prey_group", prey_bins[id(prey)])],
+            )
+            for prey in animal_list
         ]
 
     def test_calculate_total_handling_time_for_predation_uses_precomputed_values(
@@ -1841,11 +1846,11 @@ class TestAnimalCohort:
         """Test that territory intersections and prey bins are never recomputed.
 
         Verifies the redundant recomputation has been eliminated in favour of the
-        pre-computed prey_bins, bin_densities and intersection_areas dicts.
+        pre-computed prey_bins and bin_densities dicts.
         """
         prey = mocker.Mock()
         prey.mass_current = 50.0
-        prey.individuals = 10
+        prey.individuals_per_cell = 10
 
         mock_territory = mocker.patch.object(
             predator_cohort_instance, "get_territory_intersection"
@@ -1870,7 +1875,7 @@ class TestAnimalCohort:
         )
 
         predator_cohort_instance.calculate_total_handling_time_for_predation(
-            [prey], {id(prey): 5}, {("prey_group", 5): 0.001}, {id(prey): 5000.0}
+            [prey], {id(prey): 5}, {("prey_group", 5): 0.001}
         )
 
         mock_territory.assert_not_called()
@@ -1888,6 +1893,7 @@ class TestAnimalCohort:
         """
         prey = mocker.Mock()
         prey.mass_current = 50.0
+        prey.individuals_per_cell = 10
         prey.functional_group.name = "prey_group"
 
         mocker.patch(
@@ -1908,7 +1914,7 @@ class TestAnimalCohort:
         )
 
         predator_cohort_instance.calculate_total_handling_time_for_predation(
-            [prey], {id(prey): 5}, {}, {id(prey): 5000.0}
+            [prey], {id(prey): 5}, {}
         )
 
         assert mock_k.call_args[0][3] == pytest.approx(0.0)
@@ -1927,48 +1933,51 @@ class TestAnimalCohort:
         n_target,
         expected,
     ):
-        """Test instantaneous predation rate on a target cohort.
+        """Test instantaneous predation rate on a target cohort in one cell.
 
         Zero-individual prey returns 0.0 immediately. For the normal case the
         return value is derived from mocked sub-methods and verified via the
-        Holling type II formula: N_i * (k / (1 + H)) * (1 / N_target).
-        target_bin and total_handling_time are passed in as pre-computed values,
-        so the target's bin is never recomputed.
+        Holling type III formula: n_i,c * (k / (1 + H)) * (1 / n_j,c), with
+        per-cell predator and prey counts. target_bin and total_handling_time are
+        passed in as pre-computed values, so the target's bin is never recomputed.
         """
+        predator = predator_cohort_instance
+        # Two predator cells, so the per-cell predator count differs from the total
+        predator.territory = [0, 1]
         target = mocker.Mock()
         target.mass_current = 50.0
-        target.individuals = n_target
+        target.individuals_per_cell = n_target
         target.functional_group.name = "prey_group"
         bin_densities = {("prey_group", 5): 0.001}
 
-        mock_mass_bin = mocker.patch.object(predator_cohort_instance, "_mass_bin")
+        mock_mass_bin = mocker.patch.object(predator, "_mass_bin")
         mocker.patch(
             "virtual_ecosystem.models.animal.animal_cohorts.sf.w_bar_i_j",
             return_value=0.5,
         )
         mocker.patch.object(
-            predator_cohort_instance,
+            predator,
             "calculate_predation_search_rate",
             return_value=0.8,
         )
         mock_consumed = mocker.patch.object(
-            predator_cohort_instance,
+            predator,
             "calculate_potential_prey_consumed",
             return_value=4.0,
         )
 
-        result = predator_cohort_instance.F_i_j_individual(
-            target, 5000.0, 5, bin_densities, 1.0
-        )
+        result = predator.F_i_j_individual(target, 5, bin_densities, 1.0)
 
         mock_mass_bin.assert_not_called()
         if expected is not None:
             assert result == pytest.approx(expected)
         else:
-            # N_i=10, k=4.0, H=1.0, N_target=10 → 10 * (4/(1+1)) * (1/10) = 2.0
-            assert result == pytest.approx(2.0)
+            # n_i,c = 10 / 2 = 5, k=4.0, H=1.0, n_j,c=10 -> 5 * (4/(1+1)) * (1/10) = 1
+            assert result == pytest.approx(1.0)
             # The density used is the target's own group in its own bin
-            mock_consumed.assert_called_once_with(0.8, n_target, 0.001, 5000.0)
+            mock_consumed.assert_called_once_with(
+                0.8, n_target, 0.001, predator.grid.cell_area
+            )
 
     def test_F_i_j_individual_does_not_draw_theta(
         self,
@@ -1982,7 +1991,7 @@ class TestAnimalCohort:
         """
         target = mocker.Mock()
         target.mass_current = 50.0
-        target.individuals = 10
+        target.individuals_per_cell = 10
 
         mock_draw = mocker.patch(
             "virtual_ecosystem.models.animal.animal_cohorts.sf.theta_opt_i"
@@ -2003,7 +2012,7 @@ class TestAnimalCohort:
         )
 
         predator_cohort_instance.F_i_j_individual(
-            target, 5000.0, 5, {("prey_group", 5): 0.001}, 1.0
+            target, 5, {("prey_group", 5): 0.001}, 1.0
         )
 
         mock_draw.assert_not_called()
@@ -2027,9 +2036,10 @@ class TestAnimalCohort:
         individuals,
         expected_behavior,
     ):
-        """Test consumed mass formula across F values, mass, and individual counts.
+        """Test consumed mass formula across rates, mass, and individual counts.
 
-        total_handling_time is passed directly as a pre-computed value.
+        The rate is the prey's time-averaged hazard, applied to the whole prey
+        cohort, so ``individuals`` is the cohort total.
         """
         from math import exp, isclose
 
@@ -2038,14 +2048,9 @@ class TestAnimalCohort:
         prey.individuals = individuals
 
         dt_days = 8.0
-        bin_densities = {("prey_group", 5): 0.001}
-
-        mocker.patch.object(
-            predator_cohort_instance, "F_i_j_individual", return_value=F_value
-        )
 
         result = predator_cohort_instance.calculate_consumed_mass_predation(
-            prey, dt_days, 5000.0, 5, bin_densities, 1.0
+            prey, dt_days, F_value
         )
 
         if expected_behavior == "formula":
@@ -2056,33 +2061,27 @@ class TestAnimalCohort:
         else:
             assert result == pytest.approx(expected_behavior)
 
-    def test_calculate_consumed_mass_predation_passes_through_to_F_i_j(
+    def test_calculate_consumed_mass_predation_uses_given_rate(
         self,
         predator_cohort_instance,
         mocker,
     ):
-        """Test that arguments are forwarded correctly to F_i_j_individual."""
+        """Test the request uses the rate passed in and never recomputes F."""
 
         prey = mocker.Mock()
         prey.mass_current = 10.0
         prey.individuals = 5
 
-        bin_densities = {("prey_group", 5): 0.001}
+        mock_F = mocker.patch.object(predator_cohort_instance, "F_i_j_individual")
 
-        mock_F = mocker.patch.object(
-            predator_cohort_instance, "F_i_j_individual", return_value=0.05
+        result = predator_cohort_instance.calculate_consumed_mass_predation(
+            prey, 8.0, 0.05
         )
 
-        predator_cohort_instance.calculate_consumed_mass_predation(
-            prey,
-            8.0,
-            5000.0,
-            5,
-            bin_densities,
-            1.0,
+        mock_F.assert_not_called()
+        assert result == pytest.approx(
+            10.0 * 5 * (1.0 - exp(-0.05 * 8.0)), rel=1e-12, abs=0.0
         )
-
-        mock_F.assert_called_once_with(prey, 5000.0, 5, bin_densities, 1.0)
 
     @pytest.mark.parametrize(
         "animal_list_spec, carcass_pools_spec, should_raise, error_match, "
@@ -2182,12 +2181,13 @@ class TestAnimalCohort:
     ):
         """Test delta_mass_predation accumulation, empty list, and error cases.
 
-        calculate_consumed_mass_predation returns a float (kg), get_eaten returns
-        the CNP dict. Both are mocked here to isolate orchestration logic, and every
-        prey is placed inside the feeding window (bin 6).
-        Conversion efficiency is pinned to 0.5 so that the expected assimilated and
-        unassimilated fractions are fixed values rather than being derived from the
-        implementation's own arithmetic.
+        F_i_j_individual returns a rate, calculate_consumed_mass_predation a float
+        (kg) and get_eaten the CNP dict. All are mocked here to isolate
+        orchestration logic, and every prey is placed inside the feeding window
+        (bin 6) and in the predator's one territory cell. Conversion efficiency is
+        pinned to 0.5 so that the expected assimilated and unassimilated fractions
+        are fixed values rather than being derived from the implementation's own
+        arithmetic.
         """
         from numpy import timedelta64
 
@@ -2199,9 +2199,11 @@ class TestAnimalCohort:
             if animal_list_spec is not None
             else None
         )
+        predator_cohort_instance.territory = [1]
         if animal_list:
             for prey in animal_list:
                 prey.id = uuid.uuid4()
+                prey.territory = [1]
                 mocker.patch.object(prey, "get_eaten", return_value=mock_actual_cnp)
 
         carcass_pools = (
@@ -2221,11 +2223,6 @@ class TestAnimalCohort:
         mocker.patch.object(predator_cohort_instance, "_prey_bin", return_value=6)
         mocker.patch.object(
             predator_cohort_instance,
-            "get_territory_intersection",
-            return_value=(set(), 5000.0),
-        )
-        mocker.patch.object(
-            predator_cohort_instance,
             "_build_prey_bin_densities",
             return_value={("prey_group", 5): 0.001},
         )
@@ -2233,6 +2230,9 @@ class TestAnimalCohort:
             predator_cohort_instance,
             "calculate_total_handling_time_for_predation",
             return_value=1.0,
+        )
+        mocker.patch.object(
+            predator_cohort_instance, "F_i_j_individual", return_value=0.1
         )
         mocker.patch.object(
             predator_cohort_instance,
@@ -2268,24 +2268,27 @@ class TestAnimalCohort:
                     ingested[element]
                 )
 
-    def test_delta_mass_predation_precomputes_once(
+    def test_delta_mass_predation_precomputes_once_per_cell(
         self,
         mocker,
         predator_cohort_instance,
     ):
-        """Test the encounter set-up is computed once and theta is not redrawn.
+        """Test the set-up is per cell and the hazard is averaged per prey.
 
-        Each prey's bin and intersection area are computed once, bin densities and
-        handling time once per call, and the same prey_bins dict is passed to every
-        step. Theta is read from the cohort, not passed.
+        The predator holds cells 0 and 1. Prey A holds cells 0 to 3, prey B only
+        cell 1. Each prey's bin is computed once. Theta and the handling sum are
+        built once per occupied cell from that cell's prey. Each prey's per-cell
+        hazards are summed and divided by its own territory size, then it gets one
+        request and is eaten once. Theta is read from the cohort, not passed.
         """
-        from numpy import timedelta64
-
         from virtual_ecosystem.models.animal.animal_cohorts import AnimalCohort
         from virtual_ecosystem.models.animal.decay import CarcassPool
 
+        predator_cohort_instance.territory = [0, 1]
         prey_a = mocker.MagicMock(spec=AnimalCohort)
         prey_b = mocker.MagicMock(spec=AnimalCohort)
+        prey_a.territory = [0, 1, 2, 3]
+        prey_b.territory = [1]
         for prey in (prey_a, prey_b):
             prey.id = uuid.uuid4()
             mocker.patch.object(
@@ -2293,6 +2296,7 @@ class TestAnimalCohort:
             )
 
         carcass_pools = {1: [mocker.MagicMock(spec=CarcassPool)]}
+        densities = {("prey_group", 5): 0.001}
 
         predator_cohort_instance.theta_opt = 0.1
         mock_draw = mocker.patch(
@@ -2301,20 +2305,18 @@ class TestAnimalCohort:
         mock_prey_bin = mocker.patch.object(
             predator_cohort_instance, "_prey_bin", return_value=6
         )
-        mock_intersection = mocker.patch.object(
-            predator_cohort_instance,
-            "get_territory_intersection",
-            return_value=(set(), 5000.0),
-        )
         mock_bin_densities = mocker.patch.object(
             predator_cohort_instance,
             "_build_prey_bin_densities",
-            return_value={("prey_group", 5): 0.001},
+            return_value=densities,
         )
         mock_handling = mocker.patch.object(
             predator_cohort_instance,
             "calculate_total_handling_time_for_predation",
             return_value=1.0,
+        )
+        mock_F = mocker.patch.object(
+            predator_cohort_instance, "F_i_j_individual", return_value=0.2
         )
         mock_consumed = mocker.patch.object(
             predator_cohort_instance,
@@ -2323,65 +2325,39 @@ class TestAnimalCohort:
         )
 
         predator_cohort_instance.delta_mass_predation(
-            [prey_a, prey_b], carcass_pools, timedelta64(10, "D")
+            [prey_a, prey_b], carcass_pools, 10.0
         )
 
         expected_bins = {id(prey_a): 6, id(prey_b): 6}
-        expected_areas = {id(prey_a): 5000.0, id(prey_b): 5000.0}
         mock_draw.assert_not_called()
         assert mock_prey_bin.call_count == 2
-        assert mock_intersection.call_count == 2
-        mock_bin_densities.assert_called_once_with([prey_a, prey_b], expected_bins)
-        mock_handling.assert_called_once_with(
-            [prey_a, prey_b], expected_bins, {("prey_group", 5): 0.001}, expected_areas
+        assert mock_bin_densities.call_args_list == [
+            mocker.call([prey_a], expected_bins),
+            mocker.call([prey_a, prey_b], expected_bins),
+        ]
+        assert mock_handling.call_args_list == [
+            mocker.call([prey_a], expected_bins, densities),
+            mocker.call([prey_a, prey_b], expected_bins, densities),
+        ]
+        # One hazard per prey per shared cell, each with the prey's own bin
+        assert mock_F.call_args_list == [
+            mocker.call(prey_a, 6, densities, 1.0),
+            mocker.call(prey_a, 6, densities, 1.0),
+            mocker.call(prey_b, 6, densities, 1.0),
+        ]
+        # One request per prey with its time-averaged hazard: prey A has 0.2 in 2
+        # of its 4 cells, prey B 0.2 in its only cell
+        assert mock_consumed.call_args_list == [
+            mocker.call(prey_a, 10.0, pytest.approx(0.1, rel=1e-12, abs=0.0)),
+            mocker.call(prey_b, 10.0, pytest.approx(0.2, rel=1e-12, abs=0.0)),
+        ]
+        # One kill per prey
+        prey_a.get_eaten.assert_called_once_with(
+            5.0, predator_cohort_instance, carcass_pools
         )
-        # Each prey's own precomputed bin reaches the consumption calculation
-        assert [call.args[3] for call in mock_consumed.call_args_list] == [6, 6]
-
-    def test_delta_mass_predation_skips_zero_intersection(
-        self,
-        mocker,
-        predator_cohort_instance,
-    ):
-        """Test that prey with zero territory intersection are skipped.
-
-        calculate_consumed_mass_predation must not be called when intersection
-        area is 0.0. calculate_total_handling_time_for_predation is still called
-        once before the loop since it does not depend on individual prey areas.
-        """
-        from numpy import timedelta64
-
-        from virtual_ecosystem.models.animal.animal_cohorts import AnimalCohort
-        from virtual_ecosystem.models.animal.decay import CarcassPool
-
-        prey = mocker.MagicMock(spec=AnimalCohort)
-        prey.id = uuid.uuid4()
-
-        mocker.patch.object(predator_cohort_instance, "_prey_bin", return_value=6)
-        mocker.patch.object(
-            predator_cohort_instance,
-            "get_territory_intersection",
-            return_value=(set(), 0.0),
+        prey_b.get_eaten.assert_called_once_with(
+            5.0, predator_cohort_instance, carcass_pools
         )
-        mocker.patch.object(
-            predator_cohort_instance, "_build_prey_bin_densities", return_value={}
-        )
-        mocker.patch.object(
-            predator_cohort_instance,
-            "calculate_total_handling_time_for_predation",
-            return_value=1.0,
-        )
-        mock_consume = mocker.patch.object(
-            predator_cohort_instance, "calculate_consumed_mass_predation"
-        )
-
-        predator_cohort_instance.delta_mass_predation(
-            [prey],
-            {1: [mocker.MagicMock(spec=CarcassPool)]},
-            timedelta64(10, "D"),
-        )
-
-        mock_consume.assert_not_called()
 
     @pytest.mark.parametrize(
         "gain, litter, lignin, expected_gain, expected_unassimilated, "
@@ -3295,19 +3271,16 @@ class TestAnimalCohort:
     ) -> None:
         """Test predation mass for half a day of foraging is non-zero.
 
-        With 5 prey of 2 kg each, ``F = 0.3`` per day and ``adjusted_dt = 0.5``, the
-        mass consumed is ``2 * 5 * (1 - exp(-0.15)) = 1.39292023...`` kg.
+        With 5 prey of 2 kg each, a hazard of ``0.3`` per day and
+        ``adjusted_dt = 0.5``, the mass consumed is
+        ``2 * 5 * (1 - exp(-0.15)) = 1.39292023...`` kg.
         """
         prey = mocker.Mock()
         prey.mass_current = 2.0
         prey.individuals = 5
 
-        mocker.patch.object(
-            predator_cohort_instance, "F_i_j_individual", return_value=0.3
-        )
-
         result = predator_cohort_instance.calculate_consumed_mass_predation(
-            prey, 0.5, 5000.0, 5, {("prey_group", 5): 0.001}, 1.0
+            prey, 0.5, 0.3
         )
 
         assert result == pytest.approx(1.392920235749422, rel=1e-9)
@@ -4575,13 +4548,14 @@ class TestAnimalCohort:
     ):
         """Test that a single cohort produces one (group, bin) entry.
 
-        Density is individuals / cell_area_ha (native individuals/ha). With
-        cell_area=10000 m^2 (1 ha) and individuals=10, expected density is 10.0.
+        Density is the prey's individuals in the cell / cell_area_ha (native
+        individuals/ha). With cell_area=10000 m^2 (1 ha) and 10 individuals in the
+        cell, expected density is 10.0.
         """
         prey = mocker.Mock()
         prey.mass_current = 50.0
         prey.functional_group.name = "prey_group"
-        prey.individuals = 10
+        prey.individuals_per_cell = 10
 
         result = predator_cohort_instance._build_prey_bin_densities(
             [prey], {id(prey): 5}
@@ -4597,12 +4571,12 @@ class TestAnimalCohort:
         prey_a = mocker.Mock()
         prey_a.mass_current = 50.0
         prey_a.functional_group.name = "prey_group"
-        prey_a.individuals = 10
+        prey_a.individuals_per_cell = 10
 
         prey_b = mocker.Mock()
         prey_b.mass_current = 500.0
         prey_b.functional_group.name = "prey_group"
-        prey_b.individuals = 20
+        prey_b.individuals_per_cell = 20
 
         result = predator_cohort_instance._build_prey_bin_densities(
             [prey_a, prey_b], {id(prey_a): 5, id(prey_b): 7}
@@ -4621,12 +4595,12 @@ class TestAnimalCohort:
         prey_a = mocker.Mock()
         prey_a.mass_current = 50.0
         prey_a.functional_group.name = "prey_group"
-        prey_a.individuals = 10
+        prey_a.individuals_per_cell = 10
 
         prey_b = mocker.Mock()
         prey_b.mass_current = 55.0
         prey_b.functional_group.name = "prey_group"
-        prey_b.individuals = 30
+        prey_b.individuals_per_cell = 30
 
         result = predator_cohort_instance._build_prey_bin_densities(
             [prey_a, prey_b], {id(prey_a): 5, id(prey_b): 5}
@@ -4642,12 +4616,12 @@ class TestAnimalCohort:
         prey_a = mocker.Mock()
         prey_a.mass_current = 50.0
         prey_a.functional_group.name = "prey_group"
-        prey_a.individuals = 10
+        prey_a.individuals_per_cell = 10
 
         prey_b = mocker.Mock()
         prey_b.mass_current = 200.0
         prey_b.functional_group.name = "prey_group"
-        prey_b.individuals = 5
+        prey_b.individuals_per_cell = 5
 
         mock_mass_bin = mocker.patch.object(predator_cohort_instance, "_mass_bin")
         mock_prey_bin = mocker.patch.object(predator_cohort_instance, "_prey_bin")
@@ -5777,13 +5751,13 @@ class TestWetBodyMass:
             prey, "find_intersecting_carcass_pools", return_value=[pool]
         )
 
-        # Mock the encounter set-up so the predator requests exactly 32 kg wet. Prey
-        # and predator are the same size, which puts the prey outside the feeding
-        # window (bin 12), so place it in the window explicitly.
+        # Mock the encounter set-up so the predator requests exactly 32 kg wet from
+        # the one shared cell. Prey and predator are the same size, which puts the
+        # prey outside the feeding window (bin 12), so place it in the window
+        # explicitly.
+        predator.territory = [0]
+        prey.territory = [0]
         mocker.patch.object(predator, "_prey_bin", return_value=6)
-        mocker.patch.object(
-            predator, "get_territory_intersection", return_value=(set(), 5000.0)
-        )
         mocker.patch.object(
             predator,
             "_build_prey_bin_densities",
@@ -6127,9 +6101,9 @@ class TestThetaOpt:
         prey.id = uuid.uuid4()
         prey.mass_current = 50.0
         prey.individuals = 10
-        mocker.patch.object(
-            predator, "get_territory_intersection", return_value=(set(), 0.0)
-        )
+        prey.individuals_per_cell = 10
+        # territory is an instance attribute, so the spec does not provide it
+        prey.territory = []
 
         # Record the theta the kernel sees each time it bins a prey
         original_mass_bin = predator._mass_bin
@@ -6263,12 +6237,12 @@ class TestPredationKernel:
 
         target = mocker.Mock()
         target.mass_current = 50.0
-        target.individuals = 10
+        target.individuals_per_cell = 10
         mock_w_bar = mocker.patch(
             "virtual_ecosystem.models.animal.animal_cohorts.sf.w_bar_i_j",
             return_value=0.5,
         )
-        predator.F_i_j_individual(target, 5000.0, 5, {("prey_group", 5): 0.001}, 1.0)
+        predator.F_i_j_individual(target, 5, {("prey_group", 5): 0.001}, 1.0)
 
         mock_w_bar.assert_called_once_with(predator.mass_current, 50.0, 0.0731, 1.3)
 
@@ -6282,13 +6256,13 @@ class TestPredationKernel:
 
         prey = mocker.Mock()
         prey.mass_current = 50.0
-        prey.individuals = 10
+        prey.individuals_per_cell = 10
         mock_w_bar = mocker.patch(
             "virtual_ecosystem.models.animal.animal_cohorts.sf.w_bar_i_j",
             return_value=0.5,
         )
         predator.calculate_total_handling_time_for_predation(
-            [prey], {id(prey): 5}, {("prey_group", 5): 0.001}, {id(prey): 5000.0}
+            [prey], {id(prey): 5}, {("prey_group", 5): 0.001}
         )
 
         mock_w_bar.assert_called_once_with(predator.mass_current, 50.0, 0.0731, 1.3)
@@ -6357,7 +6331,7 @@ class TestPreyWindow:
 
     @staticmethod
     def _setup_predator(predator):
-        """Set the predator to 100 kg and theta 0.1, and return it."""
+        """Set the predator to 100 kg and theta 0.1 in cell 1, and return it."""
         from virtual_ecosystem.models.animal.cnp import CNP
 
         proportions = predator.cnp_proportions
@@ -6367,6 +6341,7 @@ class TestPreyWindow:
             P=100.0 * proportions["P"],
         )
         predator.theta_opt = 0.1
+        predator.territory = [1]
         return predator
 
     @staticmethod
@@ -6381,6 +6356,8 @@ class TestPreyWindow:
         prey.functional_group.name = "prey_group"
         prey.mass_current = 100.0 * 0.1 * exp(z)
         prey.individuals = individuals
+        prey.individuals_per_cell = individuals
+        prey.territory = [1]
         prey.get_eaten.return_value = {"C": 1.0, "N": 0.1, "P": 0.01}
         return prey
 
@@ -6452,9 +6429,8 @@ class TestPreyWindow:
     ):
         """Test out-of-window prey are dropped before every predation step.
 
-        Prey in bin 0 and bin 12 add nothing to Theta or the handling time, have no
-        territory intersection computed, and are not eaten. The in-window prey is
-        used everywhere.
+        Prey in bin 0 and bin 12 add nothing to Theta or the handling time, are not
+        grouped into cells, and are not eaten. The in-window prey is used everywhere.
         """
         from numpy import timedelta64
 
@@ -6463,9 +6439,6 @@ class TestPreyWindow:
         inside = self._prey(mocker, 0.25 * self.SIGMA)  # bin 6
         above = self._prey(mocker, 3.1 * self.SIGMA)  # bin 12
 
-        mock_intersection = mocker.patch.object(
-            predator, "get_territory_intersection", return_value=(set(), 5000.0)
-        )
         spy_densities = mocker.spy(predator, "_build_prey_bin_densities")
         spy_handling = mocker.spy(
             predator, "calculate_total_handling_time_for_predation"
@@ -6478,7 +6451,6 @@ class TestPreyWindow:
             [below, inside, above], {1: []}, timedelta64(1, "D")
         )
 
-        mock_intersection.assert_called_once_with(inside)
         assert spy_densities.call_args.args[0] == [inside]
         assert spy_densities.spy_return.keys() == {("prey_group", 6)}
         assert spy_handling.call_args.args[0] == [inside]
@@ -6497,7 +6469,6 @@ class TestPreyWindow:
             self._prey(mocker, -2.6 * self.SIGMA),
             self._prey(mocker, 3.1 * self.SIGMA),
         ]
-        mock_intersection = mocker.patch.object(predator, "get_territory_intersection")
         mock_densities = mocker.patch.object(predator, "_build_prey_bin_densities")
         mock_handling = mocker.patch.object(
             predator, "calculate_total_handling_time_for_predation"
@@ -6510,7 +6481,6 @@ class TestPreyWindow:
         zero = {"C": 0.0, "N": 0.0, "P": 0.0}
         assert gain == zero
         assert unassimilated == zero
-        mock_intersection.assert_not_called()
         mock_densities.assert_not_called()
         mock_handling.assert_not_called()
         for prey in prey_list:
@@ -6578,6 +6548,7 @@ class TestPerGroupTheta:
         prey = mocker.Mock()
         prey.functional_group.name = group
         prey.individuals = individuals
+        prey.individuals_per_cell = individuals
         prey.mass_current = mass
         return prey
 
@@ -6634,9 +6605,11 @@ class TestPerGroupTheta:
             predator, "calculate_potential_prey_consumed", return_value=4.0
         )
 
-        predator.F_i_j_individual(target, 5000.0, 5, bin_densities, 1.0)
+        predator.F_i_j_individual(target, 5, bin_densities, 1.0)
 
-        mock_consumed.assert_called_once_with(0.8, 10, expected_theta, 5000.0)
+        mock_consumed.assert_called_once_with(
+            0.8, 10, expected_theta, predator.grid.cell_area
+        )
 
     def test_handling_time_uses_own_group_density(
         self, mocker, predator_cohort_instance
@@ -6661,7 +6634,6 @@ class TestPerGroupTheta:
             [prey_a, prey_b],
             {id(prey_a): 5, id(prey_b): 5},
             bin_densities,
-            {id(prey_a): 5000.0, id(prey_b): 5000.0},
         )
 
         assert [call.args[3] for call in mock_k.call_args_list] == [0.001, 0.004]
@@ -6687,7 +6659,7 @@ class TestPerGroupTheta:
             predator, "calculate_potential_prey_consumed", return_value=0.0
         )
 
-        predator.F_i_j_individual(target, 5000.0, 5, {("group_a", 5): 0.001}, 1.0)
+        predator.F_i_j_individual(target, 5, {("group_a", 5): 0.001}, 1.0)
 
         assert mock_consumed.call_args.args[2] == 0.0
 
@@ -6720,14 +6692,15 @@ class TestPerGroupTheta:
             cohort.functional_group = mocker.Mock()
             cohort.functional_group.name = group
             cohort.individuals = individuals
+            cohort.individuals_per_cell = individuals
+            # territory is an instance attribute, so the spec lacks it
+            cohort.territory = [1]
             cohort.mass_current = 100.0 * 0.1 * exp(0.175)  # mid-bin 6
             cohort.get_eaten.return_value = {"C": 0.0, "N": 0.0, "P": 0.0}
             return cohort
 
         a1, a2, b1 = prey("group_a", 10), prey("group_a", 20), prey("group_b", 50)
-        mocker.patch.object(
-            predator, "get_territory_intersection", return_value=(set(), 5000.0)
-        )
+        predator.territory = [1]
         spy_consumed = mocker.spy(predator, "calculate_potential_prey_consumed")
 
         # adjusted_dt is a float number of days (real consumption runs here)
@@ -6902,3 +6875,486 @@ class TestStochasticKills:
 
         with pytest.raises(ValueError, match="must not be negative"):
             prey.get_eaten(-1.0, predator, {})
+
+
+class TestMultiCellForaging:
+    """Tests for per-cell foraging and predation by cohorts spanning several cells.
+
+    A cohort's individuals are spread evenly over the cells of its territory, so each
+    cell holds ``individuals / len(territory)`` of them. Madingley's single-cell
+    functional responses run in each cell, with the handling sum, prey density
+    (Theta) and encounter rate all built from that cell alone, and the results are
+    added across cells. With a one-cell territory this is exactly Madingley.
+
+    Expected values are computed here directly from the scaling functions, not from
+    the cohort's own methods.
+    """
+
+    DT = 0.1
+    """Foraging time [days]. Short enough that F * dt stays well below saturation."""
+
+    TOL: ClassVar[dict[str, float]] = {"rel": 1e-12, "abs": 0.0}
+
+    # ----- helpers -----
+
+    @staticmethod
+    def _cell_resource(cell_id, mass, vertical_occupancy):
+        """Return a real CellResource holding ``mass`` kg in ``cell_id``."""
+        import numpy as np
+
+        from virtual_ecosystem.models.animal.array_resources import CellResource
+
+        return CellResource(
+            resource=object(),
+            available_elemental_masses=np.array(
+                [0.5 * mass, 0.3 * mass, 0.2 * mass], dtype=float
+            ),
+            consumed_total_mass=np.zeros(9, dtype=float),
+            vertical_occupancy=vertical_occupancy,
+            lignin_proportion=0.0,
+            cell_id=cell_id,
+        )
+
+    @staticmethod
+    def _soil_pool(cell_id, carbon):
+        """Return a real SoilPool in ``cell_id`` without reading model data."""
+        from virtual_ecosystem.models.animal.cnp import CNP
+        from virtual_ecosystem.models.animal.decay import SoilPool
+
+        pool = SoilPool.__new__(SoilPool)
+        pool.pool_name = "pom"
+        pool.cell_id = cell_id
+        pool.cell_area = 10000.0
+        pool.mass_cnp = CNP(C=carbon, N=0.1 * carbon, P=0.01 * carbon)
+        return pool
+
+    @staticmethod
+    def _expected_requests(cohort, resources, n_per_cell, dt):
+        """Hand-computed Madingley herbivory requests, one per resource.
+
+        The handling sum for each resource uses only the resources in its own cell,
+        and ``n_per_cell`` herbivores forage in every cell.
+        """
+        from virtual_ecosystem.models.animal import scaling_functions as sf
+
+        alpha = sf.alpha_i_k(cohort.constants.alpha_0_herb, cohort.mass_current)
+        h = sf.H_i_k(
+            cohort.constants.h_herb_0,
+            cohort.constants.M_herb_ref,
+            cohort.mass_current,
+            cohort.constants.b_herb,
+        )
+        area = cohort.grid.cell_area
+        requests = []
+        for resource in resources:
+            k = sf.k_i_k(alpha, resource.mass_current, area)
+            k_sum = sum(
+                sf.k_i_k(alpha, other.mass_current, area)
+                for other in resources
+                if other.cell_id == resource.cell_id
+            )
+            f = n_per_cell * (k / (1.0 + h * k_sum)) / (resource.mass_current * 1000.0)
+            requests.append(resource.mass_current * (1.0 - exp(-f * dt)))
+        return requests
+
+    @staticmethod
+    def _set_mass(cohort, mass):
+        """Set a cohort's per-individual body mass through its CNP pools."""
+        from virtual_ecosystem.models.animal.cnp import CNP
+
+        p = cohort.cnp_proportions
+        cohort.mass_cnp = CNP(C=mass * p["C"], N=mass * p["N"], P=mass * p["P"])
+
+    @classmethod
+    def _setup_predator(cls, predator, territory):
+        """Set the predator to 100 kg, theta 0.1, sigma 0.7 on ``territory``."""
+        cls._set_mass(predator, 100.0)
+        predator.theta_opt = 0.1
+        predator.functional_group.sigma_opt_pred_prey = 0.7
+        predator.territory = list(territory)
+        return predator
+
+    @staticmethod
+    def _mock_prey(mocker, group, individuals, territory, z=0.175):
+        """Return a mock prey cohort in bin 6 of a 100 kg, theta 0.1 predator.
+
+        ``z`` is the log distance from the predator's optimum; 0 <= z < 0.35 keeps
+        the prey in bin 6 for sigma 0.7.
+        """
+        from virtual_ecosystem.models.animal.animal_cohorts import AnimalCohort
+
+        prey = mocker.MagicMock(spec=AnimalCohort)
+        prey.id = uuid.uuid4()
+        # functional_group and territory are instance attributes, absent from spec
+        prey.functional_group = mocker.Mock()
+        prey.functional_group.name = group
+        prey.individuals = individuals
+        prey.territory = list(territory)
+        prey.individuals_per_cell = individuals / len(territory)
+        prey.mass_current = 100.0 * 0.1 * exp(z)
+        prey.get_eaten.return_value = {"C": 0.0, "N": 0.0, "P": 0.0}
+        return prey
+
+    @staticmethod
+    def _expected_predation_rates(predator, n_pred, prey_in_cell):
+        """Hand-computed single-cell Madingley predation hazards.
+
+        Args:
+            predator: The predator cohort (mass, theta, sigma and constants).
+            n_pred: Predator individuals in the cell.
+            prey_in_cell: ``(mass, n_prey_in_cell, group)`` for each in-window prey
+                in the cell; all are taken to be in the same mass bin.
+
+        Returns:
+            The per-day hazard F faced in the cell by each prey individual.
+        """
+        from virtual_ecosystem.models.animal import scaling_functions as sf
+
+        c = predator.constants
+        m_i = predator.mass_current
+        sigma = predator.functional_group.sigma_opt_pred_prey
+        area = predator.grid.cell_area
+        area_ha = area / 10000.0
+
+        theta = {}
+        for _, n_j, group in prey_in_cell:
+            theta[group] = theta.get(group, 0.0) + n_j / area_ha
+
+        k = []
+        handling = 0.0
+        for m_j, n_j, group in prey_in_cell:
+            w = sf.w_bar_i_j(m_i, m_j, predator.theta_opt, sigma)
+            alpha = sf.alpha_i_j(c.alpha_0_pred, m_i, w)
+            k_j = sf.k_i_j(alpha, n_j, area, theta[group])
+            k.append(k_j)
+            handling += sf.H_i_j(c.h_pred_0, c.M_pred_ref, m_i, c.b_pred, m_j) * k_j
+
+        return [
+            n_pred * (k_j / (1 + handling)) * (1 / n_j)
+            for (_, n_j, _), k_j in zip(prey_in_cell, k)
+        ]
+
+    @classmethod
+    def _expected_predation_requests(cls, predator, n_pred, prey_in_cell, dt):
+        """Hand-computed single-cell Madingley predation requests.
+
+        Each prey's whole cell count is depleted at its single-cell hazard, which
+        is the request for a prey that lives only in this cell.
+
+        Args:
+            predator: The predator cohort (mass, theta, sigma and constants).
+            n_pred: Predator individuals in the cell.
+            prey_in_cell: ``(mass, n_prey_in_cell, group)`` for each in-window prey
+                in the cell; all are taken to be in the same mass bin.
+            dt: Foraging time [days].
+
+        Returns:
+            The mass requested from each prey in the cell.
+        """
+        rates = cls._expected_predation_rates(predator, n_pred, prey_in_cell)
+        return [
+            m_j * n_j * (1 - exp(-(f * dt)))
+            for (m_j, n_j, _), f in zip(prey_in_cell, rates)
+        ]
+
+    # ----- single-cell regression: per-cell code must equal Madingley exactly -----
+
+    @pytest.mark.parametrize(
+        "masses",
+        [
+            pytest.param((0.1, 0.05), id="linear"),
+            pytest.param((1000.0, 400.0), id="saturating"),
+        ],
+    )
+    def test_single_cell_regression_herbivory(
+        self, mocker, herbivore_cohort_instance, masses
+    ):
+        """Test two plant resources in one cell share one handling sum."""
+        cohort = herbivore_cohort_instance
+        cohort.territory = [4]
+        occupancy = cohort.functional_group.vertical_occupancy
+        resources = [self._cell_resource(4, m, occupancy) for m in masses]
+        spies = [mocker.spy(r, "get_eaten") for r in resources]
+        expected = self._expected_requests(
+            cohort, resources, cohort.individuals, self.DT
+        )
+
+        cohort.forage_resource_list(resources, self.DT, "plant_resource")
+
+        requested = [spy.call_args.args[0] for spy in spies]
+        assert requested == [pytest.approx(e, **self.TOL) for e in expected]
+        assert all(0.0 < r < m for r, m in zip(requested, masses))
+
+    def test_single_cell_regression_soil(self, mocker, herbivore_cohort_instance):
+        """Test a real soil pool in a one-cell territory."""
+        cohort = herbivore_cohort_instance
+        cohort.territory = [2]
+        pool = self._soil_pool(2, 5.0)
+        spy = mocker.spy(pool, "get_eaten")
+        expected = self._expected_requests(cohort, [pool], cohort.individuals, self.DT)
+
+        cohort.forage_resource_list([pool], self.DT, "pom_pool")
+
+        assert spy.call_args.args[0] == pytest.approx(expected[0], **self.TOL)
+
+    def test_single_cell_regression_scavenging(self, mocker, herbivore_cohort_instance):
+        """Test a real carcass pool in a one-cell territory."""
+        from virtual_ecosystem.models.animal.cnp import CNP
+        from virtual_ecosystem.models.animal.decay import CarcassPool
+
+        cohort = herbivore_cohort_instance
+        cohort.territory = [7]
+        pool = CarcassPool(scavengeable_cnp=CNP(C=3.0, N=0.5, P=0.1), cell_id=7)
+        spy = mocker.spy(pool, "get_eaten")
+        expected = self._expected_requests(cohort, [pool], cohort.individuals, self.DT)
+
+        cohort.forage_resource_list([pool], self.DT, "carcass_pool")
+
+        assert spy.call_args.args[0] == pytest.approx(expected[0], **self.TOL)
+
+    def test_single_cell_regression_predation(self, mocker, predator_cohort_instance):
+        """Test a real predator and two prey of one group sharing one cell."""
+        predator = self._setup_predator(predator_cohort_instance, [3])
+        prey_a = self._mock_prey(mocker, "g", 40, [3], z=0.05)
+        prey_b = self._mock_prey(mocker, "g", 25, [3], z=0.3)
+        expected = self._expected_predation_requests(
+            predator,
+            predator.individuals,
+            [(prey_a.mass_current, 40, "g"), (prey_b.mass_current, 25, "g")],
+            self.DT,
+        )
+
+        predator.delta_mass_predation([prey_a, prey_b], {3: []}, self.DT)
+
+        requested = [p.get_eaten.call_args.args[0] for p in (prey_a, prey_b)]
+        assert requested == [pytest.approx(e, **self.TOL) for e in expected]
+        assert all(r > 0.0 for r in requested)
+
+    # ----- non-predation foraging across cells -----
+
+    @pytest.mark.parametrize("n_cells", [3, 4])
+    @pytest.mark.parametrize(
+        "mass", [pytest.param(0.1, id="linear"), pytest.param(1000.0, id="saturating")]
+    )
+    def test_forage_per_capita_invariance(
+        self, mocker, herbivore_cohort_instance, n_cells, mass
+    ):
+        """Test n cells with n times the individuals take n times one cell's intake.
+
+        Cohort A holds cell 0 with N individuals and one resource of mass B. Cohort B
+        holds n cells with n * N individuals and a resource of mass B in each cell,
+        so every cell holds N of its individuals. Each cell must give exactly A's
+        request, in both the linear and the saturating regime.
+        """
+        cohort = herbivore_cohort_instance
+        occupancy = cohort.functional_group.vertical_occupancy
+        n = cohort.individuals
+
+        cohort.territory = [0]
+        single = self._cell_resource(0, mass, occupancy)
+        # get_eaten depletes the CellResource, so expected values come first
+        expected_single = self._expected_requests(cohort, [single], n, self.DT)[0]
+        spy_single = mocker.spy(single, "get_eaten")
+        cohort.forage_resource_list([single], self.DT, "plant_resource")
+        request_single = spy_single.call_args.args[0]
+
+        cohort.territory = list(range(n_cells))
+        cohort.individuals = n_cells * n
+        resources = [self._cell_resource(c, mass, occupancy) for c in range(n_cells)]
+        spies = [mocker.spy(r, "get_eaten") for r in resources]
+        cohort.forage_resource_list(resources, self.DT, "plant_resource")
+        requests = [spy.call_args.args[0] for spy in spies]
+
+        assert requests == [pytest.approx(request_single, **self.TOL)] * n_cells
+        assert sum(requests) == pytest.approx(n_cells * request_single, **self.TOL)
+        assert request_single == pytest.approx(expected_single, **self.TOL)
+
+    def test_handling_is_per_cell(self, mocker, herbivore_cohort_instance):
+        """Test food in one cell does not saturate foraging in another.
+
+        The cohort holds cells 0 and 1. Adding a large second resource in cell 1
+        must leave the request from cell 0 unchanged, and the requests in cell 1
+        must use a handling sum over cell 1's two resources only.
+        """
+        cohort = herbivore_cohort_instance
+        cohort.territory = [0, 1]
+        occupancy = cohort.functional_group.vertical_occupancy
+
+        def requests(resources):
+            spies = [mocker.spy(r, "get_eaten") for r in resources]
+            cohort.forage_resource_list(resources, self.DT, "plant_resource")
+            return [spy.call_args.args[0] for spy in spies]
+
+        base = [
+            self._cell_resource(0, 500.0, occupancy),
+            self._cell_resource(1, 500.0, occupancy),
+        ]
+        extra = [
+            self._cell_resource(0, 500.0, occupancy),
+            self._cell_resource(1, 500.0, occupancy),
+            self._cell_resource(1, 2000.0, occupancy),
+        ]
+        # get_eaten depletes the CellResources, so expected values come first
+        expected = self._expected_requests(
+            cohort, extra, cohort.individuals_per_cell, self.DT
+        )
+        base_requests = requests(base)
+        extra_requests = requests(extra)
+
+        assert extra_requests[0] == pytest.approx(base_requests[0], **self.TOL)
+        # Cell 1's resource now shares a larger handling sum, so it gets less
+        assert extra_requests[1] < base_requests[1]
+        assert extra_requests == [pytest.approx(e, **self.TOL) for e in expected]
+
+    def test_individuals_per_cell_and_occupancy_use_actual_territory(
+        self, herbivore_cohort_instance
+    ):
+        """Test the per-cell properties divide by the cells actually held.
+
+        The target size (territory_cells) is 5 but the territory holds 2 cells, as
+        can happen on a small grid.
+        """
+        cohort = herbivore_cohort_instance
+        cohort.territory_cells = 5
+        cohort.territory = [3, 4]
+        cohort.individuals = 7
+
+        assert cohort.individuals_per_cell == pytest.approx(3.5, **self.TOL)
+        assert cohort.occupancy_proportion == pytest.approx(0.5, **self.TOL)
+
+    # ----- predation across cells -----
+
+    def test_predation_partial_overlap(self, mocker, predator_cohort_instance):
+        """Test predation where predator and prey territories overlap in one cell.
+
+        The predator holds cells 0 and 1 with N_i individuals, the prey cells 1 to 4
+        with N_j. They meet only in cell 1, which holds N_i / 2 predators and
+        N_j / 4 prey, so Theta = (N_j / 4) / A_ha and the hazard there is the
+        single-cell Madingley F_c for those counts. Prey move, so each spends a
+        quarter of its time in cell 1: the whole cohort is depleted at F_c / 4, in
+        one request.
+        """
+        predator = self._setup_predator(predator_cohort_instance, [0, 1])
+        n_i = predator.individuals
+        n_j = 60
+        prey = self._mock_prey(mocker, "g", n_j, [1, 2, 3, 4])
+        (f_cell,) = self._expected_predation_rates(
+            predator, n_i / 2, [(prey.mass_current, n_j / 4, "g")]
+        )
+        expected = [prey.mass_current * n_j * (1 - exp(-((f_cell / 4) * self.DT)))]
+        spy_densities = mocker.spy(predator, "_build_prey_bin_densities")
+
+        predator.delta_mass_predation([prey], {1: []}, self.DT)
+
+        prey.get_eaten.assert_called_once()
+        assert prey.get_eaten.call_args.args[0] == pytest.approx(
+            expected[0], **self.TOL
+        )
+        area_ha = predator.grid.cell_area / 10000.0
+        assert spy_densities.spy_return == {
+            ("g", 6): pytest.approx((n_j / 4) / area_ha, **self.TOL)
+        }
+
+    def test_predation_mixing_saturates_whole_prey_cohort(
+        self, mocker, predator_cohort_instance
+    ):
+        """Test mobile prey can all be eaten when only one of their cells is shared.
+
+        The predator holds cell 0 and the prey cells 0 to 3. Prey move, so every
+        prey individual passes through cell 0 and the whole cohort is at risk. With
+        a long foraging time the request approaches the whole prey mass M * N_j,
+        not the quarter M * N_j / 4 that sits in cell 0 at any moment.
+        """
+        predator = self._setup_predator(predator_cohort_instance, [0])
+        n_j = 8
+        prey = self._mock_prey(mocker, "g", n_j, [0, 1, 2, 3])
+        dt = 1000.0
+        (f_cell,) = self._expected_predation_rates(
+            predator, predator.individuals, [(prey.mass_current, n_j / 4, "g")]
+        )
+        whole = prey.mass_current * n_j
+
+        predator.delta_mass_predation([prey], {0: []}, dt)
+
+        requested = prey.get_eaten.call_args.args[0]
+        assert (f_cell / 4) * dt > 30.0  # deep in the saturating regime
+        assert requested == pytest.approx(
+            whole * (1 - exp(-((f_cell / 4) * dt))), **self.TOL
+        )
+        assert requested == pytest.approx(whole, rel=1e-9, abs=0.0)
+        assert requested > 3.9 * whole / 4
+
+    def test_predation_invariance(self, mocker, predator_cohort_instance):
+        """Test full overlap on n cells gives n times the per-cell request.
+
+        Predator and two prey share cells 0 to n - 1, so each cell holds N_i / n
+        predators and N_j / n of each prey. Each prey's total request is n times the
+        single-cell Madingley request for those counts.
+        """
+        n_cells = 3
+        cells = list(range(n_cells))
+        predator = self._setup_predator(predator_cohort_instance, cells)
+        n_i = predator.individuals
+        prey_a = self._mock_prey(mocker, "g", 90, cells, z=0.05)
+        prey_b = self._mock_prey(mocker, "g", 30, cells, z=0.3)
+        per_cell = self._expected_predation_requests(
+            predator,
+            n_i / n_cells,
+            [
+                (prey_a.mass_current, 90 / n_cells, "g"),
+                (prey_b.mass_current, 30 / n_cells, "g"),
+            ],
+            self.DT,
+        )
+
+        predator.delta_mass_predation([prey_a, prey_b], {0: []}, self.DT)
+
+        for prey, request in zip((prey_a, prey_b), per_cell):
+            prey.get_eaten.assert_called_once()
+            assert prey.get_eaten.call_args.args[0] == pytest.approx(
+                n_cells * request, **self.TOL
+            )
+
+    def test_theta_per_cell(self, mocker, predator_cohort_instance):
+        """Test Theta counts each prey's individuals in one cell only.
+
+        A prey on 4 cells adds N_j / 4 per hectare. A second prey of the same group
+        and bin on one cell adds all its individuals, and the two add up.
+        """
+        predator = self._setup_predator(predator_cohort_instance, [0])
+        area_ha = predator.grid.cell_area / 10000.0
+        wide = self._mock_prey(mocker, "g", 80, [0, 1, 2, 3])
+        narrow = self._mock_prey(mocker, "g", 15, [0])
+        bins = {id(wide): 6, id(narrow): 6}
+
+        assert predator._build_prey_bin_densities([wide], bins) == {
+            ("g", 6): pytest.approx(20 / area_ha, **self.TOL)
+        }
+        assert predator._build_prey_bin_densities([wide, narrow], bins) == {
+            ("g", 6): pytest.approx(35 / area_ha, **self.TOL)
+        }
+
+    def test_prey_without_shared_cell_not_eaten(self, mocker, predator_cohort_instance):
+        """Test a prey whose territory misses every predator cell is not eaten.
+
+        It adds nothing to any cell's Theta or handling sum, so the prey that does
+        share a cell gets exactly its single-cell request.
+        """
+        predator = self._setup_predator(predator_cohort_instance, [0, 1])
+        away = self._mock_prey(mocker, "g", 50, [5, 6])
+        near = self._mock_prey(mocker, "g", 20, [1])
+        expected = self._expected_predation_requests(
+            predator,
+            predator.individuals / 2,
+            [(near.mass_current, 20, "g")],
+            self.DT,
+        )
+        spy_consumed = mocker.spy(predator, "calculate_consumed_mass_predation")
+
+        predator.delta_mass_predation([away, near], {1: []}, self.DT)
+
+        away.get_eaten.assert_not_called()
+        assert [call.args[0] for call in spy_consumed.call_args_list] == [near]
+        assert near.get_eaten.call_args.args[0] == pytest.approx(
+            expected[0], **self.TOL
+        )
