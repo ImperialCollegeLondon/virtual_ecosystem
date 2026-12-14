@@ -10,13 +10,13 @@ TODO change temperatures to Kelvin
 import numpy as np
 from numpy.typing import NDArray
 from pyrealm.constants import CoreConst as PyrealmCoreConst
-from pyrealm.core.hygro import calculate_vp_sat
 
 from virtual_ecosystem.core.exceptions import InitialisationError
 from virtual_ecosystem.core.grid import Grid
 from virtual_ecosystem.core.logger import LOGGER
 from virtual_ecosystem.models.abiotic.abiotic_tools import (
     calculate_slope_of_saturated_pressure_curve,
+    calculate_specific_humidity,
 )
 
 
@@ -237,8 +237,7 @@ def calculate_soil_evaporation(
     leaf_area_index: NDArray[np.floating],
     wind_speed_surface: NDArray[np.floating],
     density_air: float | NDArray[np.floating],
-    latent_heat_vapourisation: float | NDArray[np.floating],
-    gas_constant_water_vapour: float,
+    molecular_weight_ratio_water_to_dry_air: float,
     drag_coefficient_evaporation: float,
     extinction_coefficient_global_radiation: float,
     time_interval: float,
@@ -255,8 +254,9 @@ def calculate_soil_evaporation(
     .. math :: E_{g} = \frac{\rho_{air}}{R_{a}} (\alpha q_{sat}(T_{s}) - q_{g})
 
     where :math:`\Theta` is the available top soil moisture (relative volumetric water
-    content), :math:`E_{g}` is the evaporation flux (W m-2), :math:`\rho_{air}` is the
-    density of air (kg m-3), :math:`R_{a}=(C_{E} u_{a})^-1` is the aerodynamic
+    content), :math:`E_{g}` is the evaporation flux (kg m-2 s-1),
+    :math:`\rho_{air}` is the density of air (kg m-3),
+    :math:`R_{a}=(C_{E} u_{a})^-1` is the aerodynamic
     resistance, with :math:`C_{E}` the drag coefficient for evaporation and
     :math:`u_{a}` the wind speed near the surface,
     :math:`q_{sat}(T_{s})` (unitless) is the saturated specific humidity, and
@@ -279,9 +279,9 @@ def calculate_soil_evaporation(
         soil_moisture_saturation: Soil moisture saturation, [unitless]
         wind_speed_surface: Wind speed in the bottom air layer, [m s-1]
         density_air: Density if air, [kg m-3]
-        latent_heat_vapourisation: Latent heat of vapourisation, [kJ kg-1]
         leaf_area_index: Leaf area index [m m-1]
-        gas_constant_water_vapour: Gas constant for water vapour, [kJ kg-1 K-1]
+        molecular_weight_ratio_water_to_dry_air: Ratio of water-vapour to dry-air
+            molecular weights, dimensionless
         drag_coefficient_evaporation: Drag coefficient for evaporation, dimensionless
         extinction_coefficient_global_radiation: Extinction coefficient for global
             radiation, [unitless]
@@ -305,20 +305,20 @@ def calculate_soil_evaporation(
     barton_ratio = (1.8 * soil_moisture_free) / (soil_moisture_free + 0.3)
     alpha = np.where(barton_ratio > 1, 1, barton_ratio)
 
-    # Calculate saturation vapour pressure, kPa
-    saturation_vapour_pressure = calculate_vp_sat(
-        tc=temperature,
-        core_const=pyrealm_core_constants,
+    saturated_specific_humidity = calculate_specific_humidity(
+        air_temperature=temperature,
+        relative_humidity=np.full_like(temperature, 100.0),
+        atmospheric_pressure=atmospheric_pressure,
+        molecular_weight_ratio_water_to_dry_air=molecular_weight_ratio_water_to_dry_air,
+        pyrealm_core_constants=pyrealm_core_constants,
     )
-
-    saturated_specific_humidity = (
-        gas_constant_water_vapour * saturation_vapour_pressure
-    ) / (
-        atmospheric_pressure
-        - (1 - gas_constant_water_vapour) * saturation_vapour_pressure
+    specific_humidity_air = calculate_specific_humidity(
+        air_temperature=temperature,
+        relative_humidity=relative_humidity,
+        atmospheric_pressure=atmospheric_pressure,
+        molecular_weight_ratio_water_to_dry_air=molecular_weight_ratio_water_to_dry_air,
+        pyrealm_core_constants=pyrealm_core_constants,
     )
-
-    specific_humidity_air = (relative_humidity * saturated_specific_humidity) / 100
 
     aerodynamic_resistance_soil = 1 / (
         wind_speed_surface * drag_coefficient_evaporation
@@ -326,15 +326,13 @@ def calculate_soil_evaporation(
     output["aerodynamic_resistance_soil"] = aerodynamic_resistance_soil
 
     evaporative_flux = (density_air / aerodynamic_resistance_soil) * (
-        alpha * saturation_vapour_pressure - specific_humidity_air
+        alpha * saturated_specific_humidity - specific_humidity_air
     )
     # Prevent negative evaporation
     evaporative_flux = np.maximum(evaporative_flux, 0.0)
 
     output["soil_evaporation"] = (
-        (  # Return surface evaporation, [mm]
-            evaporative_flux / latent_heat_vapourisation
-        ).squeeze()
+        evaporative_flux
         * np.exp(-extinction_coefficient_global_radiation * leaf_area_index)
         * time_interval
     )

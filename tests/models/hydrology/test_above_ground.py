@@ -163,9 +163,9 @@ def test_calculate_soil_evaporation(
         soil_moisture_saturation=0.9,
         leaf_area_index=np.array([3.0, 4.0, 5.0]),
         density_air=dens_air,
-        latent_heat_vapourisation=latvap,
-        gas_constant_water_vapour=fixture_core_constants.gas_constant_water_vapour
-        / 1000.0,
+        molecular_weight_ratio_water_to_dry_air=(
+            fixture_core_constants.molecular_weight_ratio_water_to_dry_air
+        ),
         drag_coefficient_evaporation=fixture_hydrology_constants.drag_coefficient_evaporation,
         extinction_coefficient_global_radiation=(
             fixture_hydrology_constants.extinction_coefficient_global_radiation
@@ -179,7 +179,7 @@ def test_calculate_soil_evaporation(
     assert np.all(result["aerodynamic_resistance_soil"] >= 0)
     assert np.all(np.isfinite(result["aerodynamic_resistance_soil"]))
 
-    exp_evap = np.array([2.18791, 0.521941, 0.090352])
+    exp_evap = np.array([6.71021348, 1.60076811, 0.14065531])
     np.testing.assert_allclose(result["soil_evaporation"], exp_evap, rtol=0.01)
     exp_ra = np.array([5.0, 10.0, 50.0])
     np.testing.assert_allclose(result["aerodynamic_resistance_soil"], exp_ra, rtol=0.01)
