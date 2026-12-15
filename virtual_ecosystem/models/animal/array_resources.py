@@ -18,21 +18,26 @@ The module defines four classes:
 
 * A ``ResourcePool`` instance manages consumption from single resource pool. This is an
   explicitly two dimensional slice through the resource array providing elemental masses
-  by cell id. Each resource pool instance defines a `consumed_mass` attribute that
-  tracks the total biomass consumed within each cell in the pool. An instance can be
-  indexed to generate cell specific resources using the ``CellResource`` class.
+  by cell id. Each resource pool instance defines a ``consumed_total_mass`` attribute
+  that tracks the total biomass consumed within each cell in the pool. An instance can
+  be indexed to generate cell specific resources using the ``CellResource`` class.
 
-    * The ``reset_resources`` method is used to refresh the available mass for
-      consumption and reset the consumed mass to zero.
+    * The ``set_resources`` method is used to refresh the available mass for
+      consumption from the Data object and reset the consumed mass to zero.
     * The ``write_consumption`` method can then be used to write actual consumed masses
       across cells back to the Data object.
 
 * The ``CellResource`` class is used to manage actual consumption at the grid cell level
   within the simulation. It implements the ``Resource`` protocol, providing the
-  ``cell_id``, ``vertical_occupancy`` and ``current_mass`` attributes and the
-  ``get_eaten`` method. The instance also contains a reference to the ``consumed_mass``
-  array in the parent ``ResourcePool`` and adds consumed mass to the cell_id specific
-  entry in that array when the ``get_eaten`` method is called.
+  ``cell_id``, ``vertical_occupancy`` and ``mass_current`` attributes and the
+  ``get_eaten`` method. The instance also contains a reference to the
+  ``consumed_total_mass`` array in the parent ``ResourcePool`` and adds consumed mass to
+  the cell_id specific entry in that array when the ``get_eaten`` method is called.
+
+Resources are depleted across consumers within a time step. Each ``CellResource`` is
+created with the mass left in its cell after earlier consumers in the same step: the
+start-of-step stock minus the consumed total mass recorded so far. Total consumption
+from a cell therefore never exceeds the stock set by ``set_resources``.
 
 
 The workflow for the model is:
@@ -61,7 +66,8 @@ The workflow for the model is:
 
 * Individual pools can then be used to extract ``CellResource`` instances for grid cells
   that can be used as part of the foraging environment within each cells alongside other
-  resources.
+  resources. A ``CellResource`` should be extracted when a consumer is about to forage,
+  so that it reflects consumption by earlier consumers in the same step.
 
 * At the end of a model update step, the ``write_consumption`` method should be called
   for each resource pool to write the consumed masses back to the Data object.
@@ -342,6 +348,10 @@ class ResourcePool:
     individual total masses removed by foraging - when the ``write_consumption`` method
     is called, these total masses are partitioned back into individual elemental masses
     in consumed mass array in the Data object.
+
+    The ``elemental_masses`` attribute holds the start-of-step stock and is not changed
+    by foraging. The consumed total mass is used to deplete the stock across consumers
+    within a step: each new ``CellResource`` offers only what is left in its cell.
     """
 
     def __init__(
@@ -401,13 +411,28 @@ class ResourcePool:
         self.consumed_total_mass = np.zeros(self.grid.n_cells)
 
     def write_consumption(self):
-        """Write accumulated consumption from the pool back into the data object."""
+        """Write accumulated consumption from the pool back into the data object.
 
-        # Calculate the consumed elemental masses from the current total consumed mass
-        consumed_elemental_masses = (
-            self.elemental_masses
-            * (self.consumed_total_mass / self.elemental_masses.sum(axis=1))[:, None]
+        The consumed total mass in each cell is split into elemental masses using the
+        elemental ratios of the start-of-step stock. Cells with no stock have nothing
+        to consume and are written as zero. The consumed fraction of the stock is
+        capped at one, so floating point rounding in the final take from a cell cannot
+        make the written consumption exceed the stock.
+        """
+
+        # Calculate the fraction of the stock consumed in each cell, guarding cells
+        # with no stock, and capping at one to absorb floating point rounding.
+        stock_totals = self.elemental_masses.sum(axis=1)
+        consumed_fraction = np.divide(
+            self.consumed_total_mass,
+            stock_totals,
+            out=np.zeros_like(stock_totals, dtype=float),
+            where=stock_totals > 0,
         )
+        consumed_fraction = np.minimum(consumed_fraction, 1.0)
+
+        # Calculate the consumed elemental masses from the consumed fraction
+        consumed_elemental_masses = self.elemental_masses * consumed_fraction[:, None]
 
         # Write the consumed elemental masses to the data object.
         if self.pft is None:
@@ -438,15 +463,35 @@ class ResourcePool:
     def __getitem__(self, cell_id) -> CellResource:
         """Indexing onto cell_id within the ArrayResource.
 
-        This returns a CellResource object providing the required cell specific
-        available mass.
-        The total_consumed_mass attribute of the resources is however a view onto the
-        specific cell in the ArrayResources.consumed_mass array, so that updates to the
-        cell specific resource are automatically collated back into
+        This returns a CellResource object providing the mass still available in the
+        cell: the start-of-step stock minus the mass already consumed from the cell by
+        earlier consumers in the same step, floored at zero. The available elemental
+        masses keep the stock's elemental ratios, so consumption removes C, N and P in
+        proportion to the stock. A cell with no stock, or with its stock fully
+        consumed, gives a resource with zero available mass.
+
+        The CellResource is passed a reference to the ``consumed_total_mass`` array, so
+        that its consumption is collated back into this pool and seen by any
+        CellResource created later in the step.
+
+        Args:
+            cell_id: The cell to create the resource for.
+
+        Returns:
+            A CellResource offering the remaining mass in the cell.
         """
+
+        stock = self.elemental_masses[cell_id]
+        stock_total = stock.sum()
+        remaining = max(stock_total - self.consumed_total_mass[cell_id], 0.0)
+        if stock_total > 0:
+            available_elemental_masses = stock * (remaining / stock_total)
+        else:
+            available_elemental_masses = np.zeros_like(stock, dtype=float)
+
         return CellResource(
             resource=self.resource,
-            available_elemental_masses=self.elemental_masses[cell_id],
+            available_elemental_masses=available_elemental_masses,
             consumed_total_mass=self.consumed_total_mass,
             vertical_occupancy=self.resource.vertical_occupancy,
             lignin_proportion=self.lignin_proportion[cell_id]
@@ -471,10 +516,16 @@ class CellResource(Resource):
     data collection from individual cell consumption back up to spatially structured
     pools managed in ResourcePool instances.
 
+    An instance is created by indexing a ResourcePool, which passes the elemental
+    masses left in the cell after earlier consumers in the same step, so resources
+    are depleted across consumers within a step. Within one instance, ``get_eaten``
+    also reduces the available mass. If no mass is available, the elemental ratios are
+    set to zero and the resource can only be eaten as zero.
+
     Args:
         resource: The array resource being targeted by the instance.
         available_elemental_masses: An array of the elemental masses available for
-            consumption.
+            consumption [kg].
         vertical_occupancy: A VerticalOccupancy enum value indicating the vertical
             availability of the resource to consumers.
         cell_id: The cell_id being targeted by this resource.
@@ -496,7 +547,11 @@ class CellResource(Resource):
         self.resource = resource
         """The array resource being targeted by a CellResource instance."""
         self._mass_current = sum(available_elemental_masses)
-        self.elemental_mass_ratios = available_elemental_masses / self._mass_current
+        self.elemental_mass_ratios = (
+            available_elemental_masses / self._mass_current
+            if self._mass_current > 0
+            else np.zeros_like(available_elemental_masses, dtype=float)
+        )
         self.consumed_total_mass = consumed_total_mass
         self.vertical_occupancy = vertical_occupancy
         self.lignin_proportion = lignin_proportion
