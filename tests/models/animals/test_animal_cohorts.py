@@ -720,13 +720,9 @@ class TestAnimalCohort:
         # Call the defecate method
         cohort_instance.defecate(excrement_pools, mass_consumed)
 
-        # Expected results calculation
-        total_waste_mass = {
-            nutrient: mass
-            * cohort_instance.functional_group.conversion_efficiency
-            * cohort_instance.individuals
-            for nutrient, mass in mass_consumed.items()
-        }
+        # Expected results calculation: defecate deposits the cohort-total waste as
+        # given, applying neither conversion_efficiency nor individuals.
+        total_waste_mass = dict(mass_consumed)
 
         waste_mass_per_community = {
             nutrient: total_waste_mass[nutrient] / num_pools
