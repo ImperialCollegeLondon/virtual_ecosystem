@@ -2075,8 +2075,10 @@ class AnimalCohort:
 
         u_se = 0.0
         if self.is_mature:
+            # Time to maturity is only known to within one time step, and a cohort
+            # that matures in its first step records zero, so floor it at dt.
             u_se = sf.senescence_mortality(
-                self.constants.lambda_se, t_to_maturity, t_since_maturity
+                self.constants.lambda_se, max(t_to_maturity, dt), t_since_maturity
             )  # senescence mortality only experienced by mature adults
 
         u_st = sf.starvation_mortality(

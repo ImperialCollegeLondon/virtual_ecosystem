@@ -3406,6 +3406,70 @@ class TestAnimalCohort:
         )
 
     @pytest.mark.parametrize(
+        "is_mature, time_to_maturity, expected_t_to_maturity",
+        [
+            pytest.param(True, 0.0, 30.0, id="mature_zero_floored_to_dt"),
+            pytest.param(True, 10.0, 30.0, id="mature_below_dt_floored_to_dt"),
+            pytest.param(True, 90.0, 90.0, id="mature_above_dt_unchanged"),
+            pytest.param(False, 0.0, None, id="immature_no_senescence"),
+        ],
+    )
+    def test_inflict_non_predation_mortality_floors_time_to_maturity(
+        self,
+        mocker,
+        is_mature,
+        time_to_maturity,
+        expected_t_to_maturity,
+        predator_cohort_instance,
+        carcass_pool_instance,
+    ):
+        """Test that senescence uses a time to maturity of at least one time step.
+
+        A cohort that matures in its first time step records a time to maturity of
+        zero, because age is incremented after mortality. The senescence rate must
+        then use ``dt`` in place of the recorded value, rather than dividing by zero.
+        """
+        from virtual_ecosystem.models.animal import scaling_functions as sf
+
+        dt = 30.0
+        t_since_maturity = 45.0
+
+        cohort = predator_cohort_instance
+        cohort.is_mature = is_mature
+        cohort.time_to_maturity = time_to_maturity
+        cohort.time_since_maturity = t_since_maturity
+        lambda_se = cohort.constants.lambda_se
+
+        senescence_spy = mocker.spy(sf, "senescence_mortality")
+        mocker.patch(
+            "virtual_ecosystem.models.animal.animal_cohorts.binomial",
+            return_value=0,
+        )
+
+        cohort.inflict_non_predation_mortality(dt, [carcass_pool_instance])
+
+        if expected_t_to_maturity is None:
+            senescence_spy.assert_not_called()
+            return
+
+        senescence_spy.assert_called_once()
+        called_lambda_se, called_t_to_maturity, called_t_since_maturity = (
+            senescence_spy.call_args.args
+        )
+        assert called_lambda_se == lambda_se
+        assert called_t_to_maturity == pytest.approx(
+            expected_t_to_maturity, rel=1e-12, abs=0.0
+        )
+        assert called_t_since_maturity == pytest.approx(
+            t_since_maturity, rel=1e-12, abs=0.0
+        )
+        assert senescence_spy.spy_return == pytest.approx(
+            lambda_se * exp(t_since_maturity / expected_t_to_maturity),
+            rel=1e-12,
+            abs=0.0,
+        )
+
+    @pytest.mark.parametrize(
         "mock_random, expected_result",
         [
             (0.0, True),  # Always migrate (random value < probability)
