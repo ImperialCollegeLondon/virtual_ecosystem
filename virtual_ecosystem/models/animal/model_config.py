@@ -614,6 +614,14 @@ class AnimalConstants(Configuration):
     parameters as a placeholder. The data team should replace these with
     taxon-specific fits as they become available.
 
+    Units follow Ofstad et al. (2016) electronic supplementary material, table S4,
+    which fits home range in ln-hectare against body mass in ln-gram. Figure 2 of
+    the paper plots km² against kg for display only, so the intercept must not be
+    read off that scale.
+
+    Ofstad's model also includes a group size term, 0.30 * ln(group size). It is
+    omitted here, which is equivalent to a group size of one.
+
     Reference:
         Ofstad EG et al. 2016 Proc. R. Soc. B 283: 20161234.
         https://doi.org/10.1098/rspb.2016.1234
