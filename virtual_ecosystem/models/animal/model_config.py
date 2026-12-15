@@ -211,12 +211,21 @@ class AnimalConstants(Configuration):
     # TODO: rework these efficiencies to be interaction-specific, not trait based
     conversion_efficiency: dict[DietTypeSer, float] = Field(
         default_factory=lambda: {
-            DietType.HERBIVORE: 0.1,  # Toy value
-            DietType.CARNIVORE: 0.25,  # Toy value
-            DietType.OMNIVORE: 0.175,  # Toy value
+            DietType.HERBIVORE: 0.5,  # Madingley terrestrial herbivore
+            DietType.CARNIVORE: 0.8,  # Madingley terrestrial carnivore
+            # Madingley omnivores use 0.4 on plants and 0.64 on animals; VE has one
+            # value per broad diet, so this is a single compromise value for now.
+            DietType.OMNIVORE: 0.6,
         }
     )
-    """Conversion efficiencies by broad diet categories."""
+    """Conversion (assimilation) efficiencies by broad diet categories [unitless].
+
+    The fraction of ingested mass that is assimilated. Herbivore and carnivore values
+    are Madingley's terrestrial assimilation efficiencies (Harfoot et al. 2014,
+    ``CohortFunctionalGroupDefinitions.csv``). Madingley omnivores use 0.4 on plants
+    and 0.64 on animals. VE has one value per broad diet, so omnivores use 0.6 until
+    efficiencies are set per food channel.
+    """
 
     mechanical_efficiency: dict[DietTypeSer, float] = Field(
         default_factory=lambda: {
