@@ -3350,37 +3350,48 @@ test = ["pytest", "pytest-console-scripts", "pytest-jupyter", "pytest-tornasync"
 
 [[package]]
 name = "numcodecs"
-version = "0.17.1"
+version = "0.18.0"
 description = "A Python package providing buffer compression and transformation codecs for use in data storage and communication applications."
 optional = false
 python-versions = ">=3.12"
 groups = ["main"]
 files = [
-    {file = "numcodecs-0.17.1-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:7cc861d98827e92f93d3ff5b796ec6ee6785efadd44d721496b49e2609365457"},
-    {file = "numcodecs-0.17.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:d639064acc8f38184e763a5bfe6b5376361c3a79583c67a86a57424629a247c8"},
-    {file = "numcodecs-0.17.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:bfa4d91bacec65232d02402efb82ad08e8c49298e5358d03fe205691ffcca397"},
-    {file = "numcodecs-0.17.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8e3c08f6f4074eb92b3312efbf293afbbae5697d6b9d009435671a3a18e22ba5"},
-    {file = "numcodecs-0.17.1-cp312-cp312-win_amd64.whl", hash = "sha256:f65d08e20e16430dfb2a21e6a1298b09f98a0ca08a2a9e7aec25a81e4b98b7e5"},
-    {file = "numcodecs-0.17.1-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:6ca56ab612dbdfffa69c24ad510eaf3cdd794b40dd47144f96f7e0c890fd712c"},
-    {file = "numcodecs-0.17.1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:0eca3c1c135890911971f6f31e66c9dbfdb28af780c8a53aeadb160478553cd8"},
-    {file = "numcodecs-0.17.1-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:fed686b607d9c1afde8cd0b17d808e29d9a7c8d4ff2c12478456198f57b21e91"},
-    {file = "numcodecs-0.17.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:3a67976c03dd62e1b6a5e938c61f643673a6a9a37e17800eca99d1a7ea3c89e2"},
-    {file = "numcodecs-0.17.1-cp313-cp313-win_amd64.whl", hash = "sha256:a5cc666eba758ae20798c6bb1ce406d68db60e3fe0d65aa67e00d130aa1d00f0"},
-    {file = "numcodecs-0.17.1-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:9edc7ab4a890cf24aaedb5e557c1d3fbdb697afd0135974d81b5b304ea75552d"},
-    {file = "numcodecs-0.17.1-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:0dac6eaded2c6baeb292ec76df327ea7eb222915ba50b83babf48234b09746cf"},
-    {file = "numcodecs-0.17.1-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:71a1d46317956b8402ce06697911c41fe6b1dd5f24ee7a793830784d202b2548"},
-    {file = "numcodecs-0.17.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:6c0bdf72039d55538c774ac2f695146ab6e36392660664904bfcce1731f0a862"},
-    {file = "numcodecs-0.17.1-cp314-cp314-win_amd64.whl", hash = "sha256:fed097ba6c199be3c7dd5a79147d2a7ec23680967c99339a722b4d19069f527b"},
-    {file = "numcodecs-0.17.1-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:2e78cec0a8d88a93cced1e8ad1385415ddbe7f01aa5ad7f7da35b68f4f79414b"},
-    {file = "numcodecs-0.17.1-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:e2b6d32c0e29a050a8f4b891c0f84a808a292b0dff0fb5602eeb5bcd6f7bd2ff"},
-    {file = "numcodecs-0.17.1-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:3a853f4fde6721b35bd33d3cf6f621c4b335d07072346d24cc6af956f6f1b4db"},
-    {file = "numcodecs-0.17.1-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:b5930b538468779335640a294728da6737ed6e218316bf36a49d939ac6958e28"},
-    {file = "numcodecs-0.17.1-cp314-cp314t-win_amd64.whl", hash = "sha256:39d477687e9b3ceccde69358a62bbdbddb0972638ed90e61eff65537821f03a7"},
-    {file = "numcodecs-0.17.1.tar.gz", hash = "sha256:5069dc01b0087c6135cbb3b043707aaf927c992fcd325248d15d907c51dd3747"},
+    {file = "numcodecs-0.18.0-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:f4d7c906cc2a106d75d5ed6846aee5116396466031f9e0265661dfce413b9713"},
+    {file = "numcodecs-0.18.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:da4589452129184ecb84a64542c6c0c408413c5c7e6839fc477f5f3e19e72e52"},
+    {file = "numcodecs-0.18.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:e1f40560e728782b08f7a03d1004b6f8ccd3db957acc9bbe2459be96e6311741"},
+    {file = "numcodecs-0.18.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:fd96dace7439aa96d85728af6101ff42069189d9d1b3670e258e30d96d2f814c"},
+    {file = "numcodecs-0.18.0-cp312-cp312-win_amd64.whl", hash = "sha256:802fda47a58bb4c1666959d67b565ab677eebb6848052660dd757d9c57386d3d"},
+    {file = "numcodecs-0.18.0-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:681b2fd399e0d49d3d3d65264023807a6e127dbb9641dd4cd72a8579e5143f6e"},
+    {file = "numcodecs-0.18.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:8435c7f5512482d2cfacb11dca8f234430f65b398c2e43dce1868bdc9ad35f62"},
+    {file = "numcodecs-0.18.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:6dcab8cdfbec3d8d09ce9cea7b73bb6b4dc20ee6cc11c38411e84218a55135f7"},
+    {file = "numcodecs-0.18.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:575ed928e7defe3e04f73725ea3baf7b617a3a05543da31a4bfbb438b8103b14"},
+    {file = "numcodecs-0.18.0-cp313-cp313-win_amd64.whl", hash = "sha256:b00891e1a37e9cab2cfa5be771a6558e49b4c2f9892756b910eb8785b3cd2222"},
+    {file = "numcodecs-0.18.0-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:c5ad66f630696861f273ff2da7a508ec0bf93b09394643e3aef5203894c20381"},
+    {file = "numcodecs-0.18.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:acbc99234c9df434a16db50d8755b0b673f22a33b3de280461ebcb07f75161f0"},
+    {file = "numcodecs-0.18.0-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:ff06bf48e24c1e2f8c87e7a3b39410071471124e92fe35d007a981b3718b27ef"},
+    {file = "numcodecs-0.18.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:96ab3e9428679c72637ac9341c071aa0805f64e396d49154671eaa9dac6637c1"},
+    {file = "numcodecs-0.18.0-cp314-cp314-win_amd64.whl", hash = "sha256:b84751e40144e4c7ba176513a56f7a587e388da44efd7982082465ac13f70aed"},
+    {file = "numcodecs-0.18.0-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:6aae97d72549147c609c83ebc6beeff71c19c16e76a11bfed44324605572b017"},
+    {file = "numcodecs-0.18.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:b5e9c995f4b4ef76487b09cf84dc223bc4c92a921c5d4b6893740a3391e58c90"},
+    {file = "numcodecs-0.18.0-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:8e2457ba48542945781fc078ce59eaefdde37fb77946163912a96e9c5a575bf5"},
+    {file = "numcodecs-0.18.0-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:e1b4720379155251551c12777e9fb748284f0705c2f4c207b911095655430579"},
+    {file = "numcodecs-0.18.0-cp314-cp314t-win_amd64.whl", hash = "sha256:f778c768f5d9ca525c8544086f01541c4d7d526f9484889047df405ac877d288"},
+    {file = "numcodecs-0.18.0-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:7776245aae2b69754048fc8835eb30d8144e8a8eff6cc58583854c6f019485e6"},
+    {file = "numcodecs-0.18.0-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:5e3717b244309c63e3209a4a5cc4b91acf082b64d8b6d1e3619b68b06a315ec8"},
+    {file = "numcodecs-0.18.0-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:88455e735bd5dff490effb17ce2c4d416191eb3c92234a1dafa57d3e4f865343"},
+    {file = "numcodecs-0.18.0-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9b6277db241a8f37d414ee5db8b78ffada31282505e3a01796fd68c327aa46cc"},
+    {file = "numcodecs-0.18.0-cp315-cp315-win_amd64.whl", hash = "sha256:a1d4fb6d72eaad95b199e04d6df0de8332c902bc1ab68425576f9eca325c243e"},
+    {file = "numcodecs-0.18.0-cp315-cp315t-macosx_10_15_x86_64.whl", hash = "sha256:ad6f3c2b0f5c0def586c2f3b796d4d27fe4fac99f73dc92b9d4f99d8320513b9"},
+    {file = "numcodecs-0.18.0-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:85fee0279e829d60e2febdd8eb46b50244cee50c0cd56234a9160029e5fb150e"},
+    {file = "numcodecs-0.18.0-cp315-cp315t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:e3f968667138eba9fe62b585e9d675ccec13e6c396156dcd5d4ba05fcaa46acf"},
+    {file = "numcodecs-0.18.0-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:6b59e39f024578036ec4670c9a2747e0ef2d3f794fc57d1f6e5485eb232c9aa2"},
+    {file = "numcodecs-0.18.0-cp315-cp315t-win_amd64.whl", hash = "sha256:1d82a2a0a52550dd7309d4fcd817ce296dc038aaedfbf328894dc188c99bf3e7"},
+    {file = "numcodecs-0.18.0.tar.gz", hash = "sha256:bcb219b6adf54bfe01040bdcd80005c002070cc250e851e0e5e5a8640c468ab5"},
 ]
 
 [package.dependencies]
 numpy = ">=2.0"
+packaging = "*"
 typing_extensions = "*"
 
 [package.extras]
@@ -3391,7 +3402,7 @@ msgpack = ["msgpack"]
 pcodec = ["pcodec (>=1,<2)"]
 test = ["coverage", "pytest", "pytest-cov", "pyzstd"]
 test-extras = ["importlib_metadata"]
-zfpy = ["zfpy (>=1.0.0)"]
+zfpy = ["zfpy (>=1.0.1)"]
 
 [[package]]
 name = "numpy"
@@ -6058,27 +6069,27 @@ viz = ["cartopy (>=0.25)", "matplotlib (>=3.10)", "nc-time-axis", "seaborn"]
 
 [[package]]
 name = "zarr"
-version = "3.4.2"
+version = "3.5.0"
 description = "An implementation of chunked, compressed, N-dimensional arrays for Python"
 optional = false
 python-versions = ">=3.12"
 groups = ["main"]
 files = [
-    {file = "zarr-3.4.2-py3-none-any.whl", hash = "sha256:a21530a931ac3123b4a4aa17146d11eb9ace227733650d5efbebbbfe38053428"},
-    {file = "zarr-3.4.2.tar.gz", hash = "sha256:645d64f292f457120fc0ca18dbe38f665b4c21aaea38a2a88b5eead8f06f3d28"},
+    {file = "zarr-3.5.0-py3-none-any.whl", hash = "sha256:6f527e4277619efc3633ee88927020254e1ae0d82cace93696c8a87f6a6b590a"},
+    {file = "zarr-3.5.0.tar.gz", hash = "sha256:253a8f901a9447c48a33108bdd82159c33b5ec0fba398f1e693f387653076477"},
 ]
 
 [package.dependencies]
 donfig = ">=0.8"
 google-crc32c = ">=1.5"
 msgspec = ">=0.19"
-numcodecs = ">=0.16.6,!=0.17.0"
+numcodecs = ">=0.18.0"
 numpy = ">=2"
-packaging = ">=22.0"
+packaging = ">=24.0"
 typing-extensions = ">=4.14"
 
 [package.extras]
-cast-value-rs = ["cast-value-rs (>=0.4.2)"]
+cast-value-rs = ["cast-value-rs (>=0.5.1)"]
 cli = ["typer"]
 gpu = ["cupy-cuda12x ; sys_platform != \"darwin\""]
 optional = ["universal-pathlib"]
@@ -6107,4 +6118,4 @@ type = ["pytest-mypy (>=1.0.1) ; platform_python_implementation != \"PyPy\""]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12"
-content-hash = "49e87174a675a66ba246df7230c447f57ae7ef8a89bb07740d4bbe207181ad03"
+content-hash = "7a9c6ee399c5e1883ff75075c85e0ddb8c635900338e3b89b3e4583105051fee"
